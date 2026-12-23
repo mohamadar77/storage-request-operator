@@ -26,8 +26,10 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
@@ -68,8 +70,17 @@ func writeFile(t *testing.T, name, content string, mode os.FileMode) string {
 	return path
 }
 
+// createForTest creates obj and deletes it when the test ends.
+func createForTest(t *testing.T, obj client.Object) {
+	t.Helper()
+	if err := k8sClient.Create(context.Background(), obj); err != nil {
+		t.Fatalf("Could not create %T: %v", obj, err)
+	}
+	t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), obj) })
+}
+
 // runGuard runs the uninstall guard and returns its output and whether it
-// allowed the uninstall to continue.
+// allowed the caller to continue.
 func runGuard(t *testing.T, kubectl, kubeconfig string, args ...string) (string, bool) {
 	t.Helper()
 	script := filepath.Join("..", "..", "hack", "check-no-storagerequests.sh")
@@ -80,48 +91,52 @@ func runGuard(t *testing.T, kubectl, kubeconfig string, args ...string) (string,
 }
 
 // TestUninstallGuard verifies the check behind `make uninstall` and
-// `make undeploy`: it allows them only when it is certain that no request would
+// `make undeploy`: it allows them only when it is certain that no storage would
 // be deleted, and refuses when it cannot tell.
 func TestUninstallGuard(t *testing.T) {
-	ctx := context.Background()
 	kubectl := envtestKubectl(t)
 	admin := kubeconfigFor(t, "guard-admin", "system:masters")
 
-	const usedNamespace, emptyNamespace = "guard-used", "guard-empty"
-	for _, name := range []string{usedNamespace, emptyNamespace} {
-		if err := k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name}}); err != nil {
-			t.Fatalf("Could not create namespace %s: %v", name, err)
-		}
+	newNamespace := func() string {
+		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "guard-"}}
+		createForTest(t, ns)
+		return ns.Name
 	}
+	withRequest, withClaim, empty := newNamespace(), newNamespace(), newNamespace()
+
 	sr := baseRequest("guarded")
-	sr.Namespace = usedNamespace
-	if err := k8sClient.Create(ctx, sr); err != nil {
-		t.Fatalf("Could not create the StorageRequest: %v", err)
-	}
-	t.Cleanup(func() { _ = k8sClient.Delete(ctx, sr) })
+	sr.Namespace = withRequest
+	createForTest(t, sr)
+
+	// What onDelete: Retain leaves behind: a claim without a request.
+	createForTest(t, &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "retained", Namespace: withClaim},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+			},
+		},
+	})
 
 	// A user who may see the CRD but not list requests must be refused, not
 	// told that there are none.
 	const limited = "guard-limited"
 	role := &rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{Name: limited},
+		ObjectMeta: metav1.ObjectMeta{GenerateName: limited + "-"},
 		Rules: []rbacv1.PolicyRule{{
 			APIGroups: []string{"apiextensions.k8s.io"},
 			Resources: []string{"customresourcedefinitions"},
 			Verbs:     []string{"get"},
 		}},
 	}
-	binding := &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: limited},
-		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: limited},
+	createForTest(t, role)
+	createForTest(t, &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{GenerateName: limited + "-"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role.Name},
 		Subjects:   []rbacv1.Subject{{APIGroup: rbacv1.GroupName, Kind: rbacv1.UserKind, Name: limited}},
-	}
-	if err := k8sClient.Create(ctx, role); err != nil {
-		t.Fatalf("Could not create the ClusterRole: %v", err)
-	}
-	if err := k8sClient.Create(ctx, binding); err != nil {
-		t.Fatalf("Could not create the ClusterRoleBinding: %v", err)
-	}
+	})
+	limitedUser := kubeconfigFor(t, limited)
 
 	unreachable := writeFile(t, "kubeconfig", `apiVersion: v1
 kind: Config
@@ -130,9 +145,15 @@ users: [{name: none, user: {}}]
 contexts: [{name: none, context: {cluster: none, user: none}}]
 current-context: none
 `, 0o600)
-	// Prints nothing and succeeds, as `kubectl get crd --ignore-not-found` does
-	// when the CRD is not installed.
-	noCRD := writeFile(t, "kubectl", "#!/bin/sh\nexit 0\n", 0o700)
+	// A server without the CRD: `kubectl get crd --ignore-not-found` prints
+	// nothing and succeeds, and listing requests fails. One claim is left.
+	noCRD := writeFile(t, "kubectl", `#!/bin/sh
+case "$1 $2" in
+  "get crd") ;;
+  "get persistentvolumeclaims") echo operator/retained ;;
+  *) echo "error: the server doesn't have a resource type $2" >&2; exit 1 ;;
+esac
+`, 0o700)
 
 	tests := []struct {
 		name       string
@@ -142,14 +163,19 @@ current-context: none
 		allowed    bool
 		output     string
 	}{
-		{name: "request in another namespace", kubeconfig: admin, output: usedNamespace + "/guarded"},
-		{name: "request in the checked namespace", kubeconfig: admin, args: []string{"-n", usedNamespace},
-			output: usedNamespace + "/guarded"},
-		{name: "no request in the checked namespace", kubeconfig: admin, args: []string{"-n", emptyNamespace},
-			allowed: true},
+		{name: "request anywhere in the cluster", kubeconfig: admin, output: withRequest + "/guarded"},
+		{name: "request in the checked namespace", kubeconfig: admin, args: []string{"-n", withRequest},
+			output: withRequest + "/guarded"},
+		{name: "retained claim in the checked namespace", kubeconfig: admin, args: []string{"-n", withClaim},
+			output: withClaim + "/retained"},
+		{name: "nothing in the checked namespace", kubeconfig: admin, args: []string{"-n", empty}, allowed: true},
 		{name: "CRD not installed", kubectl: noCRD, kubeconfig: admin, allowed: true},
+		{name: "CRD not installed but a claim is left", kubectl: noCRD, kubeconfig: admin,
+			args: []string{"-n", "operator"}, output: "operator/retained"},
 		{name: "cluster unreachable", kubeconfig: unreachable, output: "could not check"},
-		{name: "not allowed to list requests", kubeconfig: kubeconfigFor(t, limited), output: "could not list"},
+		{name: "not allowed to list requests", kubeconfig: limitedUser, output: "could not list StorageRequests"},
+		{name: "not allowed to list claims", kubeconfig: limitedUser, args: []string{"-n", empty},
+			output: "could not list PersistentVolumeClaims"},
 		{name: "empty namespace argument", kubeconfig: admin, args: []string{"-n", ""}, output: "needs a namespace"},
 	}
 	for _, tt := range tests {
@@ -163,6 +189,65 @@ current-context: none
 			}
 			if !strings.Contains(out, tt.output) {
 				t.Errorf("Guard output does not contain %q:\n%s", tt.output, out)
+			}
+		})
+	}
+}
+
+// TestMakeTargetsHonorGuard runs the real `make uninstall` and `make undeploy`
+// recipes with stand-ins for kubectl and kustomize, and verifies that nothing is
+// deleted after a refusal, however make is called.
+func TestMakeTargetsHonorGuard(t *testing.T) {
+	kustomize := writeFile(t, "kustomize", "#!/bin/sh\necho 'kind: Stub'\n", 0o700)
+	kubectl := writeFile(t, "kubectl", `#!/bin/sh
+case "$1 $2" in
+  "get crd") echo crd ;;
+  "get persistentvolumeclaims") printf '%s' "$STUB_CLAIMS" ;;
+  "get storagerequests.storage.base-domain.io") printf '%s' "$STUB_REQUESTS" ;;
+  "delete "*) cat > "$STUB_DELETED" ;;
+  *) echo "unexpected call: $*" >&2; exit 1 ;;
+esac
+`, 0o700)
+
+	const uninstall, undeploy, forced = "uninstall", "undeploy", "force=true"
+	const request, claim = "STUB_REQUESTS=ns/db", "STUB_CLAIMS=ns/db"
+	tests := []struct {
+		name    string
+		args    []string
+		env     []string
+		deleted bool
+	}{
+		{name: "uninstall without requests", args: []string{uninstall}, deleted: true},
+		{name: "uninstall with a request", args: []string{uninstall}, env: []string{request}},
+		{name: "uninstall ignoring errors", args: []string{"-i", uninstall}, env: []string{request}},
+		{name: "uninstall with force in the environment", args: []string{uninstall}, env: []string{request, forced}},
+		{name: "uninstall with force and make -e", args: []string{"-e", uninstall}, env: []string{request, forced}},
+		{name: "uninstall forced", args: []string{uninstall, forced}, env: []string{request}, deleted: true},
+		{name: "undeploy of an empty namespace", args: []string{undeploy}, deleted: true},
+		{name: "undeploy with a request", args: []string{undeploy}, env: []string{request}},
+		{name: "undeploy with a retained claim", args: []string{undeploy}, env: []string{claim}},
+		{name: "undeploy ignoring errors", args: []string{"-i", undeploy}, env: []string{claim}},
+		{name: "undeploy cannot be forced", args: []string{undeploy, forced}, env: []string{claim}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			deleted := filepath.Join(t.TempDir(), "deleted")
+			// -o skips the prerequisites, which would build or download tools.
+			args := append([]string{"-C", filepath.Join("..", ".."), "-o", "manifests", "-o", "kustomize",
+				"KUBECTL=" + kubectl, "KUSTOMIZE=" + kustomize}, tt.args...)
+			cmd := exec.Command("make", args...)
+			// Do not inherit the flags of the `make test` that runs this test.
+			cmd.Env = append(os.Environ(), "MAKEFLAGS=", "MFLAGS=", "MAKELEVEL=", "KUBECONFIG="+os.DevNull,
+				"STUB_DELETED="+deleted)
+			cmd.Env = append(cmd.Env, tt.env...)
+			out, _ := cmd.CombinedOutput()
+
+			_, err := os.Stat(deleted)
+			if got := err == nil; got != tt.deleted {
+				t.Fatalf("Deleted = %v, want %v; output:\n%s", got, tt.deleted, out)
+			}
+			if refused := strings.Contains(string(out), "Refusing to continue"); refused == tt.deleted {
+				t.Errorf("Refused = %v, want %v; output:\n%s", refused, !tt.deleted, out)
 			}
 		})
 	}

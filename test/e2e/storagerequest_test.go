@@ -19,6 +19,7 @@ limitations under the License.
 package e2e
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -109,13 +110,18 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 	kubectl := func(args ...string) (string, error) {
 		return utils.Run(exec.Command("kubectl", append([]string{"-n", srNamespace}, args...)...))
 	}
-	// apply applies a manifest from stdin and fails the test on error.
-	apply := func(manifest string) {
+	// applyIn applies a manifest from stdin and fails the test on error.
+	applyIn := func(ns, manifest string) {
 		GinkgoHelper()
-		cmd := exec.Command("kubectl", "-n", srNamespace, "apply", "-f", "-")
+		cmd := exec.Command("kubectl", "-n", ns, "apply", "-f", "-")
 		cmd.Stdin = strings.NewReader(manifest)
 		out, err := utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), out)
+	}
+	// apply applies a manifest in the test namespace.
+	apply := func(manifest string) {
+		GinkgoHelper()
+		applyIn(srNamespace, manifest)
 	}
 	// get reads a single jsonpath value WITHOUT asserting, so it is safe to call
 	// inside an Eventually poller (a failed assertion in a plain poller aborts
@@ -178,22 +184,23 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 	})
 
 	AfterAll(func() {
+		// Run every step even if one fails, so that a failure here does not
+		// also break the other suite, then report all failures.
+		var errs []error
+		step := func(text, name string, args ...string) {
+			By(text)
+			if _, err := utils.Run(exec.Command(name, args...)); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", text, err))
+			}
+		}
 		// Wait for the namespace to go while the operator still runs: only the
 		// operator removes the finalizer of the requests left in it.
-		By("deleting the test namespace")
-		_, err := utils.Run(exec.Command("kubectl", "delete", "ns", srNamespace,
-			"--ignore-not-found", "--timeout=3m"))
-		Expect(err).NotTo(HaveOccurred(), "The test namespace was not deleted")
-
-		By("undeploying the controller-manager, which must keep the CRD")
-		_, err = utils.Run(exec.Command("make", "undeploy", "ignore-not-found=true"))
-		Expect(err).NotTo(HaveOccurred(), "Failed to undeploy the controller-manager")
-		_, err = utils.Run(exec.Command("kubectl", "get", "crd", storageRequestCRD))
-		Expect(err).NotTo(HaveOccurred(), "make undeploy removed the StorageRequest CRD")
-
-		By("uninstalling the CRDs")
-		_, err = utils.Run(exec.Command("make", "uninstall", "ignore-not-found=true"))
-		Expect(err).NotTo(HaveOccurred(), "Failed to uninstall the CRDs")
+		step("deleting the test namespace", "kubectl", "delete", "ns", srNamespace,
+			"--ignore-not-found", "--timeout=3m")
+		step("undeploying the controller-manager", "make", "undeploy", "ignore-not-found=true")
+		step("checking that undeploy kept the CRD", "kubectl", "get", "crd", storageRequestCRD)
+		step("uninstalling the CRDs", "make", "uninstall", "ignore-not-found=true")
+		Expect(errors.Join(errs...)).NotTo(HaveOccurred())
 	})
 
 	Context("create, bind, and status", func() {
@@ -317,8 +324,8 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 		})
 	})
 
-	// Keep this last: if the guard fails, it takes the CRD away from every spec
-	// after it.
+	// Keep this last: if the guard fails, it takes the CRD or the operator away
+	// from every spec after it.
 	Context("uninstall guard", func() {
 		It("refuses to remove the CRD while a request exists", func() {
 			apply(storageRequestManifest("app-guard", "1Gi", "Delete", e2eStorageClass))
@@ -333,6 +340,46 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 
 			_, err = kubectl("delete", "storagerequest", "app-guard", "--timeout=2m")
 			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("refuses to undeploy while the operator namespace holds a request or a retained claim", func() {
+			inOperatorNamespace := func(args ...string) (string, error) {
+				return utils.Run(exec.Command("kubectl", append([]string{"-n", namespace}, args...)...))
+			}
+			DeferCleanup(func() {
+				for _, kind := range []string{"storagerequest", "pvc"} {
+					_, err := inOperatorNamespace("delete", kind, "app-undeploy", "--ignore-not-found", "--timeout=2m")
+					Expect(err).NotTo(HaveOccurred())
+				}
+			})
+
+			applyIn(namespace, storageRequestManifest("app-undeploy", "1Gi", "Retain", e2eStorageClass))
+			Eventually(func() error {
+				_, err := inOperatorNamespace("get", "pvc", "app-undeploy")
+				return err
+			}, 1*time.Minute, 2*time.Second).Should(Succeed())
+
+			By("refusing because of the request")
+			out, err := utils.Run(exec.Command("make", "undeploy"))
+			Expect(err).To(HaveOccurred(), "make undeploy ran although its namespace holds a request")
+			Expect(out).To(ContainSubstring("StorageRequests found: 1"))
+
+			By("refusing because of the claim that the deleted request retained")
+			_, err = inOperatorNamespace("delete", "storagerequest", "app-undeploy", "--timeout=2m")
+			Expect(err).NotTo(HaveOccurred())
+			out, err = utils.Run(exec.Command("make", "undeploy"))
+			Expect(err).To(HaveOccurred(), "make undeploy ran although its namespace holds a retained claim")
+			Expect(out).NotTo(ContainSubstring("StorageRequests found"))
+			Expect(out).To(ContainSubstring("PersistentVolumeClaims found: 1"))
+
+			By("finding the operator and the claim untouched")
+			for _, object := range []string{
+				"deployment/storage-request-operator-controller-manager", "pvc/app-undeploy", "namespace/" + namespace,
+			} {
+				deleting, err := inOperatorNamespace("get", object, "-o", "jsonpath={.metadata.deletionTimestamp}")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(deleting).To(BeEmpty(), object+" is being deleted")
+			}
 		})
 	})
 })

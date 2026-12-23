@@ -58,8 +58,9 @@ manager image, deploys the operator, and runs the specs. It needs Docker and
 `test/e2e/storagerequest_test.go` covers the StorageRequest lifecycle: create →
 `Bound` → `Ready=True`, marker-file persistence across two pods (steps 1–3),
 ordinary-shrink rejection (step 6), and Retain/Delete finalization (steps 8–9).
-It also checks that `make uninstall` refuses while a request exists and that
-`make undeploy` keeps the CRD.
+It also checks that `make uninstall` refuses while a request exists, and that
+`make undeploy` keeps the CRD and refuses while the operator's namespace holds a
+request or a retained PVC.
 Binding is driven by a consumer pod, so a `WaitForFirstConsumer` StorageClass
 (the Kind default) works without extra configuration. Environment variables:
 
