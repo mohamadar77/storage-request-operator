@@ -1,0 +1,17 @@
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+omitManagedFields: true
+rules:
+# Full bodies of every write to the objects the safety rules are about.
+- level: RequestResponse
+  verbs: [create, update, patch, delete, deletecollection]
+  resources:
+  - group: ""
+    resources: [persistentvolumeclaims, persistentvolumeclaims/status]
+  - group: storage.base-domain.io
+    resources: [storagerequests, storagerequests/status]
+# Everything else the operator does, without bodies.
+- level: Metadata
+  users: ["system:serviceaccount:storage-request-operator-system:storage-request-operator-controller-manager"]
+- level: None

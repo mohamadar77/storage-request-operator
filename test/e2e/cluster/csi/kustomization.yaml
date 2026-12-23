@@ -1,0 +1,11 @@
+# csi-driver-host-path v1.19.0 (deploy/kubernetes-1.35), without the snapshot
+# sidecars, and the RBAC of the sidecar versions it uses.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- rbac-provisioner.yaml
+- rbac-attacher.yaml
+- rbac-resizer.yaml
+- driverinfo.yaml
+- plugin.yaml
+- storageclasses.yaml

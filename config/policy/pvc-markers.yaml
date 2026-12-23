@@ -1,0 +1,40 @@
+# Design item D-1. The operator proves it owns a claim by the request-uid
+# annotation, so only someone who may also write a request's status (the
+# operator, or an administrator) may change the operator's markers.
+# /status is listed because a status update can change metadata too.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: pvc-markers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["UPDATE"]
+      resources: ["persistentvolumeclaims", "persistentvolumeclaims/status"]
+  variables:
+  - name: oldUID
+    expression: "oldObject.metadata.?annotations['storage.base-domain.io/request-uid'].orValue('')"
+  - name: newUID
+    expression: "object.metadata.?annotations['storage.base-domain.io/request-uid'].orValue('')"
+  - name: oldManaged
+    expression: "oldObject.metadata.?labels['storage.base-domain.io/managed'].orValue('')"
+  - name: newManaged
+    expression: "object.metadata.?labels['storage.base-domain.io/managed'].orValue('')"
+  validations:
+  - expression: >-
+      (variables.oldUID == variables.newUID && variables.oldManaged == variables.newManaged) ||
+      authorizer.group('storage.base-domain.io').resource('storagerequests').subresource('status')
+      .namespace(request.namespace).check('patch').allowed()
+    message: "only the storage-request-operator may change its request-uid annotation and managed label"
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: pvc-markers
+spec:
+  policyName: pvc-markers
+  validationActions: [Deny]
