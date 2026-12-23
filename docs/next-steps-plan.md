@@ -27,8 +27,8 @@ grows. Phases run in order, but step 9 can start alongside phase 1.
 
 ## CI track
 
-The design is in [`ci-architecture.md`](ci-architecture.md) and is waiting for
-approval. These items run alongside the phases; each is one PR unless noted.
+The design is in [`ci-architecture.md`](ci-architecture.md), and the build
+instructions are in [`ci-handoff.md`](ci-handoff.md). These items run alongside the phases; each is one PR unless noted.
 
 | Item | Change | Done when | Relation to the steps |
 |---|---|---|---|
