@@ -42,6 +42,7 @@ A map of the repository. The approved design at `docs/design.md` is the canonica
 - `docs/deployment-hardening.md` — RBAC, namespace scoping, HA, metrics, resource sizing, and tenant-policy guidance
 - `docs/implementation-plan.md`, `docs/testing-strategy.md`, `docs/release-checklist.md`
 - `docs/next-steps-plan.md` — ordered steps from milestone 8 to the first production release
+- `docs/ci-architecture.md` — proposed CI, E2E coverage, and release design
 - `docs/development.md`, `docs/repository-setup.md`
 
 ## Repository automation

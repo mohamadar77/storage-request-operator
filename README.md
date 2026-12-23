@@ -97,6 +97,7 @@ The supported platform matrix is a release gate and must be filled in before pub
 - [Next-step plan](docs/next-steps-plan.md) — ordered steps to the first production release
 - [Development guide](docs/development.md) — toolchain versions and local checks
 - [Testing strategy](docs/testing-strategy.md) — unit, envtest, and CSI-backed E2E
+- [CI and release architecture](docs/ci-architecture.md) — proposed pipeline, E2E coverage, and release flow
 - [Operational safety](docs/operational-safety.md) — ownership, resize, and deletion safeguards
 - [Release checklist](docs/release-checklist.md) — gates before shared-cluster or production use
 - [Repository setup](docs/repository-setup.md) — proposed GitHub metadata and settings

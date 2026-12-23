@@ -22,8 +22,28 @@ grows. Phases run in order, but step 9 can start alongside phase 1.
 
 | Step | Change | Done when |
 |---|---|---|
-| 1 | **Owner:** merge PR 79, then require Tests, Lint, and E2E on `main` | A red PR cannot merge; issue 58 is closed |
-| 2 | Run E2E once per PR instead of twice. Lint the `e2e` build tag (3 findings today). Group the `k8s.io/*` and controller-runtime updates. Fix stale text (listed at the end) | CI is green and Dependabot opens one Kubernetes PR |
+| 1 | **Owner:** require `CI gate` on `main` once CI-1 has merged. The three current jobs share one name, so they cannot be required reliably. (PR 79 is merged) | A red PR cannot merge; issue 58 is closed |
+| 2 | Run E2E once per PR instead of twice (CI-1). Lint the `e2e` build tag, 3 findings today (CI-2). Group the `k8s.io/*` and controller-runtime updates. Fix stale text (listed at the end) | CI is green and Dependabot opens one Kubernetes PR |
+
+## CI track
+
+The design is in [`ci-architecture.md`](ci-architecture.md) and is waiting for
+approval. These items run alongside the phases; each is one PR unless noted.
+
+| Item | Change | Done when | Relation to the steps |
+|---|---|---|---|
+| CI-1 | **Merge gate.** One `ci.yml` for PRs and `main`, unique job names, and a final `CI gate` job | A PR runs each check once, and `CI gate` fails when any job fails | Needed before step 1 can finish |
+| CI-2 | **Fast checks.** `-race`, lint of the `e2e` tag, envtest on 1.35–1.38, CRD compatibility, workflow lint, one pinned Go version, `govulncheck` | All block merges, and `govulncheck` is clean (46 findings today, 10 of them not fixed by a newer Go) | Part of step 2 |
+| CI-3 | **E2E harness.** Everything in step 9, plus four shards, one shared image, nested time limits, and audit-log checks | All four shards run on every PR within 15 minutes | Extends step 9 |
+| CI-4 | **Coverage rule.** Specs labeled by acceptance criterion; skips and uncovered criteria fail the build | The list of known gaps exists and can only shrink | After CI-3 |
+| CI-5 | **Specs no step covers:** E04–E07, E12, E15, E16, E18, E19, E21, E23, E27, E29, and the refusal half of E25. Split by shard | Each passes on every supported version | With steps 10–13 |
+| CI-6 | **Nightly.** All shards on every supported version, `core` on arm64, fuzzing of size validation, rescan of the last release | A failure opens or updates one issue | Extends step 14 |
+| CI-7 | **Release.** Build once, test that digest, sign, install as a user would, owner approval, publish. Fix `docker-buildx`, which ignores build failures | A failed build or test publishes no version tag and no release | Extends step 15 |
+| CI-8 | **Rollback test** to the previous release with live requests (E31) | Requests and claims are unchanged after going back | With step 23 |
+
+**Design gaps:** eleven open items, D-1 to D-11, are listed in
+[design section 19](design.md#19-open-design-items-for-v12). Start with D-1: it
+lets someone who may only patch a PVC have it deleted.
 
 ## Phase 1: missing implementation
 
@@ -31,7 +51,7 @@ grows. Phases run in order, but step 9 can start alongside phase 1.
 |---|---|---|
 | 3 | **Uninstall guard.** `make uninstall` refuses while requests exist, unless forced. `make undeploy` leaves the CRD in place | It refuses when requests exist and when the cluster cannot be reached |
 | 4 | **Data-loss warnings** in the README and `operational-safety.md` (see below) | Reviewed by the owner |
-| 5 | **Design v1.2:** new condition reasons for steps 6 and 7, and an ADR for reattaching retained claims | Approved |
+| 5 | **Design v1.2:** new condition reasons for steps 6 and 7, an ADR for reattaching retained claims, and design items D-1 and D-4 | Approved |
 | 6 | **[design] Report refused PVC creation** (quota, LimitRange, policy) as `Degraded=True`, reason `PVCCreateRejected`, and retry every 30 s | The reason appears once, and the PVC is created within 30 s of raising the quota |
 | 7 | **[design] Report deletion progress.** `Ready=False`, reason `Deleting`, while waiting for the claim; `Degraded=True`, reason `OwnershipMismatch`, when blocked | No terminating request shows `Ready=True` |
 | 8 | **JSON logs at info level** by default | Manager Pod logs are JSON |
@@ -106,7 +126,9 @@ add a reason column to `kubectl get`; aggregate tenant roles into `edit` and
 | Decision | Before | Recommendation |
 |---|---|---|
 | Support reattaching retained claims? | Step 5 | Yes, with explicit approval only, and require it for `v0.1.0` |
-| Which Kubernetes versions? | Step 14 | 1.34–1.37, not 1.29+. Resize recovery is off by default before 1.32, and only 1.37 is tested today |
+| Which Kubernetes versions? | Step 14 | 1.35–1.38, the versions Kubernetes still supports, not 1.29+. 1.34 no longer gets patches, and only 1.37 is tested today |
+| Protect the identity markers with an admission policy? | Step 5 | Yes (design item D-1) |
+| Where are images published? | CI-7 | GitHub Container Registry, amd64 and arm64 |
 | Are the scale targets right? | Step 19 | Confirm or replace them; they are proposals |
 | Release `v0.1.0` as `v1beta1`? | Step 21 | Yes, while there are no consumers |
 | Support OpenShift? | Step 22 | Defer until there is a cluster to test on |
