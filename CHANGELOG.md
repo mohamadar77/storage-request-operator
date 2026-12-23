@@ -27,6 +27,7 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 
 ### Changed
 
+- `make undeploy` no longer removes the CRD, and `make uninstall` refuses to remove it while any `StorageRequest` exists, because deleting the CRD deletes every request and the PVCs of those set to `onDelete: Delete`. `make undeploy` also refuses while the operator's namespace, which it deletes, holds a request or any PVC. Both refuse when they cannot check. Only `make uninstall force=true` skips the check. To remove everything, run `make undeploy` and then `make uninstall`.
 - Docs: rewrote `FILE-INDEX.md` to map the actual repository and updated the README status note.
 
 ### Not yet implemented
