@@ -1,9 +1,6 @@
 # Acceptance criteria (design section 12.4) with no passing E2E spec yet.
 # Format: AC-n <plan item that closes it>. Lines may only be removed.
-AC-2 CI-5
-AC-3 CI-5
 AC-4 CI-5
 AC-9 CI-5
 AC-12 step-11
-AC-13 step-12
 AC-14 CI-5

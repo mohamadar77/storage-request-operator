@@ -19,7 +19,6 @@ limitations under the License.
 package e2e
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -161,44 +160,11 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 	}
 
-	BeforeAll(func() {
-		By("installing the CRDs")
-		_, err := utils.Run(exec.Command("make", "install"))
-		Expect(err).NotTo(HaveOccurred(), "Failed to install CRDs")
+	BeforeAll(func() { run("kubectl", "create", "ns", srNamespace) })
 
-		By("deploying the controller-manager")
-		_, err = utils.Run(exec.Command("make", "deploy", fmt.Sprintf("IMG=%s", managerImage)))
-		Expect(err).NotTo(HaveOccurred(), "Failed to deploy the controller-manager")
-
-		By("waiting for the controller-manager deployment to be Available")
-		_, err = utils.Run(exec.Command("kubectl", "wait", "--for=condition=Available",
-			"deployment/storage-request-operator-controller-manager",
-			"-n", namespace, "--timeout=180s"))
-		Expect(err).NotTo(HaveOccurred(), "controller-manager did not become Available")
-
-		By("creating the test namespace")
-		_, _ = utils.Run(exec.Command("kubectl", "create", "ns", srNamespace))
-	})
-
-	AfterAll(func() {
-		// Run every step even if one fails, so that a failure here does not
-		// also break the other suite, then report all failures.
-		var errs []error
-		step := func(text, name string, args ...string) {
-			By(text)
-			if _, err := utils.Run(exec.Command(name, args...)); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", text, err))
-			}
-		}
-		// Wait for the namespace to go while the operator still runs: only the
-		// operator removes the finalizer of the requests left in it.
-		step("deleting the test namespace", "kubectl", "delete", "ns", srNamespace,
-			"--ignore-not-found", "--timeout=3m")
-		step("undeploying the controller-manager", "make", "undeploy", "ignore-not-found=true")
-		step("checking that undeploy kept the CRD", "kubectl", "get", "crd", storageRequestCRD)
-		step("uninstalling the CRDs", "make", "uninstall", "ignore-not-found=true")
-		Expect(errors.Join(errs...)).NotTo(HaveOccurred())
-	})
+	// Wait for the namespace to go while the operator still runs: only the
+	// operator removes the finalizer of the requests left in it.
+	AfterAll(func() { run("kubectl", "delete", "ns", srNamespace, "--timeout=3m") })
 
 	Context("create, bind, and status", func() {
 		It("binds the PVC once a consumer schedules it and becomes Ready", Label("core", "AC-1", "AC-5"), func() {
@@ -320,16 +286,16 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 
 	// Keep this last: if the guard fails, it takes the CRD or the operator away
 	// from every spec after it.
-	Context("uninstall guard", func() {
+	Context("uninstall guard", Label("install"), func() {
 		// inOperatorNamespace runs a kubectl subcommand in the operator namespace.
 		inOperatorNamespace := func(args ...string) (string, error) {
 			return utils.Run(exec.Command("kubectl", append([]string{"-n", namespace}, args...)...))
 		}
 
 		// Not DeferCleanup: after the last spec, Ginkgo runs that only after
-		// AfterAll, whose make undeploy refuses while the claim is there.
+		// the container, and AfterSuite's make undeploy refuses while the claim is there.
 		AfterEach(func() {
-			By("emptying the operator namespace, so that AfterAll can undeploy")
+			By("emptying the operator namespace, so that AfterSuite can undeploy")
 			for _, kind := range []string{"storagerequest", "pvc"} {
 				_, err := inOperatorNamespace("delete", kind, "app-undeploy", "--ignore-not-found", "--timeout=2m")
 				Expect(err).NotTo(HaveOccurred())

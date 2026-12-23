@@ -109,8 +109,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/e2e.yml
     with:
-      # Add "disruption" and "install" when their specs create requests.
-      shards: '["core", "storage"]'
+      shards: '["core", "storage", "disruption", "install", "nightly"]'
 
   report:
     name: Coverage

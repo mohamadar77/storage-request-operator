@@ -19,10 +19,12 @@ limitations under the License.
 package e2e
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"testing"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -30,92 +32,51 @@ import (
 	"github.com/mohamadar77/storage-request-operator/test/utils"
 )
 
-var (
-	// managerImage is the manager image to be built and loaded for testing.
-	managerImage = "example.com/storage-request-operator:v0.0.1"
-	// shouldCleanupCertManager tracks whether CertManager was installed by this suite.
-	shouldCleanupCertManager = false
-)
+// managerImage is the image under test. E2E_IMAGE names one that already exists
+// in Docker; without it the suite builds this one.
+var managerImage = "example.com/storage-request-operator:v0.0.1"
 
-// TestE2E runs the e2e test suite to validate the solution in an isolated environment.
-// The default setup requires Kind and CertManager.
-//
-// To enable kubectl kuberc (use custom kubectl configurations), set: KUBECTL_KUBERC=true
-// By default, kuberc is disabled to ensure consistent test behavior across different environments.
-// To skip CertManager installation, set: CERT_MANAGER_INSTALL_SKIP=true
+// TestE2E runs the suite against the cluster that `make test-e2e` creates.
 func TestE2E(t *testing.T) {
 	RegisterFailHandler(Fail)
-	_, _ = fmt.Fprintf(GinkgoWriter, "Starting storage-request-operator e2e test suite\n")
+	SetDefaultEventuallyTimeout(2 * time.Minute)
+	SetDefaultEventuallyPollingInterval(time.Second)
 	RunSpecs(t, "e2e suite")
 }
 
+// The operator is deployed once for all specs, so that any shard can run alone.
 var _ = BeforeSuite(func() {
+	// A personal kubectl configuration must not change what the specs do.
+	Expect(os.Setenv("KUBECTL_KUBERC", "false")).To(Succeed())
+
 	if image := os.Getenv("E2E_IMAGE"); image != "" {
 		managerImage = image
 	} else {
 		By("building the manager image")
-		_, err := utils.Run(exec.Command("make", "docker-build", fmt.Sprintf("IMG=%s", managerImage)))
-		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to build the manager image")
+		run("make", "docker-build", "IMG="+managerImage)
 	}
-
-	// TODO(user): If you want to change the e2e test vendor from Kind,
-	// ensure the image is built and available, then remove the following block.
 	By("loading the manager image on Kind")
-	err := utils.LoadImageToKindClusterWithName(managerImage)
-	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to load the manager image into Kind")
+	Expect(utils.LoadImageToKindClusterWithName(managerImage)).To(Succeed())
 
-	configureKubectlKubeRC()
-	setupCertManager()
+	By("deploying into a namespace that enforces the restricted Pod Security level")
+	run("kubectl", "create", "ns", namespace)
+	run("kubectl", "label", "ns", namespace, "pod-security.kubernetes.io/enforce=restricted")
+	run("make", "install")
+	run("make", "deploy", "IMG="+managerImage)
+	waitForOperator()
 })
 
 var _ = AfterSuite(func() {
-	teardownCertManager()
+	// Run every step even if one fails, then report all failures.
+	var errs []error
+	for _, step := range [][]string{
+		{"make", "undeploy", "ignore-not-found=true"},
+		{"kubectl", "get", "crd", storageRequestCRD}, // undeploy must keep it
+		{"make", "uninstall", "ignore-not-found=true"},
+	} {
+		if _, err := utils.Run(exec.Command(step[0], step[1:]...)); err != nil {
+			errs = append(errs, fmt.Errorf("%v: %w", step, err))
+		}
+	}
+	Expect(errors.Join(errs...)).NotTo(HaveOccurred())
 })
-
-// Disable kubectl kuberc by default for test isolation.
-// This prevents local kubectl configurations from affecting test behavior.
-// To enable kuberc, set: KUBECTL_KUBERC=true
-func configureKubectlKubeRC() {
-	if os.Getenv("KUBECTL_KUBERC") != "true" {
-		By("disabling kubectl kuberc for test isolation")
-		err := os.Setenv("KUBECTL_KUBERC", "false")
-		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to disable kubectl kuberc")
-		_, _ = fmt.Fprintf(GinkgoWriter,
-			"kubectl kuberc disabled for consistent test behavior (override with KUBECTL_KUBERC=true)\n")
-	} else {
-		_, _ = fmt.Fprintf(GinkgoWriter, "kubectl kuberc enabled (KUBECTL_KUBERC=true)\n")
-	}
-}
-
-// setupCertManager installs CertManager if needed for webhook tests.
-// Skips installation if CERT_MANAGER_INSTALL_SKIP=true or if already present.
-func setupCertManager() {
-	if os.Getenv("CERT_MANAGER_INSTALL_SKIP") == "true" {
-		_, _ = fmt.Fprintf(GinkgoWriter, "Skipping CertManager installation (CERT_MANAGER_INSTALL_SKIP=true)\n")
-		return
-	}
-
-	By("checking if CertManager is already installed")
-	if utils.IsCertManagerCRDsInstalled() {
-		_, _ = fmt.Fprintf(GinkgoWriter, "CertManager is already installed. Skipping installation.\n")
-		return
-	}
-
-	// Mark for cleanup before installation to handle interruptions and partial installs.
-	shouldCleanupCertManager = true
-
-	By("installing CertManager")
-	Expect(utils.InstallCertManager()).To(Succeed(), "Failed to install CertManager")
-}
-
-// teardownCertManager uninstalls CertManager if it was installed by setupCertManager.
-// This ensures we only remove what we installed.
-func teardownCertManager() {
-	if !shouldCleanupCertManager {
-		_, _ = fmt.Fprintf(GinkgoWriter, "Skipping CertManager cleanup (not installed by this suite)\n")
-		return
-	}
-
-	By("uninstalling CertManager")
-	utils.UninstallCertManager()
-}
