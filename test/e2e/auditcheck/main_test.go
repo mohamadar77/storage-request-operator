@@ -16,11 +16,12 @@ func line(sec int, user, verb, res, code, req, resp, extra string) string {
 }
 
 const (
-	sr      = `{"metadata":{"uid":"u1"}}`
-	srFin   = `{"metadata":{"uid":"u1","finalizers":["storage.base-domain.io/finalizer"]}}`
-	srDel   = `{"metadata":{"uid":"u1"},"status":{"finalizationPolicy":"Delete"}}`
-	srKeep  = `{"metadata":{"uid":"u1"},"status":{"finalizationPolicy":"Retain"}}`
-	pvc     = `{"metadata":{"uid":"p1","annotations":{"storage.base-domain.io/request-uid":"u1"}},"status":{"capacity":{"storage":"1Gi"}}}`
+	sr     = `{"metadata":{"uid":"u1"}}`
+	srFin  = `{"metadata":{"uid":"u1","finalizers":["storage.base-domain.io/finalizer"]}}`
+	srDel  = `{"metadata":{"uid":"u1"},"status":{"finalizationPolicy":"Delete"}}`
+	srKeep = `{"metadata":{"uid":"u1"},"status":{"finalizationPolicy":"Retain"}}`
+	pvc    = `{"metadata":{"uid":"p1","annotations":{"storage.base-domain.io/request-uid":"u1"}},` +
+		`"status":{"capacity":{"storage":"1Gi"}}}`
 	foreign = `{"metadata":{"uid":"p9"},"status":{"capacity":{"storage":"1Gi"}}}`
 	grow    = `{"spec":{"resources":{"requests":{"storage":"2Gi"}}}}`
 	shrink  = `{"spec":{"resources":{"requests":{"storage":"1024Mi"}}}}`

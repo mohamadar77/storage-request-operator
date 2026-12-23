@@ -75,31 +75,75 @@ func parse(raw json.RawMessage) (o object) {
 	return o
 }
 
+// observe records what the event says about the request with this name.
+func observe(current map[string]*request, key string, e event) {
+	res := parse(e.ResponseObject)
+	if e.ObjectRef.Resource != requests || !e.ok() || res.Metadata.UID == "" {
+		return
+	}
+	r := current[key]
+	if r == nil || r.uid != res.Metadata.UID {
+		r = &request{uid: res.Metadata.UID}
+		current[key] = r
+	}
+	if r.finalizedAt.IsZero() && slices.Contains(res.Metadata.Finalizers, finalizer) {
+		r.finalizedAt = e.Done
+	}
+	if res.Status.FinalizationPolicy != "" {
+		r.policy = res.Status.FinalizationPolicy
+	}
+}
+
+// claimWrite checks one successful write by the operator to the claim of r.
+// creates counts the claims made so far by request UID.
+func claimWrite(e event, r request, creates map[string]int, fail func(rule, format string, args ...any)) {
+	res := parse(e.ResponseObject)
+	uid := res.Metadata.Annotations[requestUID]
+	switch e.Verb {
+	case "create":
+		creates[uid]++
+		if uid == "" || uid != r.uid {
+			fail("R3", "created for request UID %q, but the request is %q", uid, r.uid)
+		}
+		if r.finalizedAt.IsZero() || !r.finalizedAt.Before(e.Received) {
+			fail("R1", "created before the finalizer was persisted")
+		}
+		if creates[uid] > 1 {
+			fail("R2", "created %d claims for request UID %s", creates[uid], uid)
+		}
+	case "patch", "update":
+		if uid == "" || uid != r.uid {
+			fail("R3", "changed a claim that does not carry this request's UID")
+		}
+		if want, sets := parse(e.RequestObject).Spec.Resources.Requests["storage"]; sets {
+			if have, known := res.Status.Capacity["storage"]; !known || want.Cmp(have) <= 0 {
+				fail("R4", "asked for %s with actual capacity %s", want.String(), have.String())
+			}
+		}
+	case "delete":
+		if parse(e.RequestObject).Preconditions.UID == "" {
+			fail("R5", "deleted without a UID precondition")
+		}
+		if r.policy != "Delete" {
+			fail("R5", "deleted although the recorded policy is %q", r.policy)
+		}
+	case "deletecollection":
+		fail("R5", "used deletecollection")
+	}
+}
+
 // check returns the broken rules and the number of PVCs the operator created.
 func check(events []event) (violations []string, created int) {
 	slices.SortStableFunc(events, func(a, b event) int { return a.Done.Compare(b.Done) })
 	current := map[string]*request{} // by namespace/name
-	creates := map[string]int{}      // by request UID
+	creates := map[string]int{}
 	for _, e := range events {
 		if e.Stage != "ResponseComplete" {
 			continue
 		}
 		ref := e.ObjectRef
 		key := ref.Namespace + "/" + ref.Name
-		res := parse(e.ResponseObject)
-		if ref.Resource == requests && e.ok() && res.Metadata.UID != "" {
-			r := current[key]
-			if r == nil || r.uid != res.Metadata.UID {
-				r = &request{uid: res.Metadata.UID}
-				current[key] = r
-			}
-			if r.finalizedAt.IsZero() && slices.Contains(res.Metadata.Finalizers, finalizer) {
-				r.finalizedAt = e.Done
-			}
-			if res.Status.FinalizationPolicy != "" {
-				r.policy = res.Status.FinalizationPolicy
-			}
-		}
+		observe(current, key, e)
 		if e.User.Username != operator {
 			continue
 		}
@@ -113,47 +157,19 @@ func check(events []event) (violations []string, created int) {
 		switch ref.Resource {
 		case "persistentvolumes", "pods", "nodes", "secrets", "volumeattachments":
 			fail("R6", "touched %s", ref.Resource)
+		case pvcs:
+			if !e.ok() {
+				continue
+			}
+			var r request
+			if known := current[key]; known != nil {
+				r = *known
+			}
+			claimWrite(e, r, creates, fail)
 		}
-		if ref.Resource != pvcs || !e.ok() {
-			continue
-		}
-		r := current[key]
-		if r == nil {
-			r = &request{}
-		}
-		switch e.Verb {
-		case "create":
-			created++
-			uid := res.Metadata.Annotations[requestUID]
-			creates[uid]++
-			if uid == "" || uid != r.uid {
-				fail("R3", "created for request UID %q, but the request is %q", uid, r.uid)
-			}
-			if r.finalizedAt.IsZero() || !r.finalizedAt.Before(e.Received) {
-				fail("R1", "created before the finalizer was persisted")
-			}
-			if creates[uid] > 1 {
-				fail("R2", "created %d claims for request UID %s", creates[uid], uid)
-			}
-		case "patch", "update":
-			if res.Metadata.Annotations[requestUID] != r.uid || r.uid == "" {
-				fail("R3", "changed a claim that does not carry this request's UID")
-			}
-			if want, sets := parse(e.RequestObject).Spec.Resources.Requests["storage"]; sets {
-				if have, known := res.Status.Capacity["storage"]; !known || want.Cmp(have) <= 0 {
-					fail("R4", "asked for %s with actual capacity %s", want.String(), have.String())
-				}
-			}
-		case "delete":
-			if parse(e.RequestObject).Preconditions.UID == "" {
-				fail("R5", "deleted without a UID precondition")
-			}
-			if r.policy != "Delete" {
-				fail("R5", "deleted although the recorded policy is %q", r.policy)
-			}
-		case "deletecollection":
-			fail("R5", "used deletecollection")
-		}
+	}
+	for _, n := range creates {
+		created += n
 	}
 	return violations, created
 }
