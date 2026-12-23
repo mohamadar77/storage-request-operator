@@ -2,7 +2,7 @@
 
 - **Status:** Ready to implement (2026-12-23)
 - **Why and what:** [`ci-architecture.md`](ci-architecture.md) (merged in PR 90). This page is the how
-- **Contract:** [`design.md`](design.md) v1.1. Nothing here changes it, except PR 5, which needs the owner's approval
+- **Contract:** [`design.md`](design.md) v1.1. Nothing here changes it, except PR 5, which the owner approved on 2026-12-24
 - **Working code:** branch `spike/ci-harness`, commit [`09c1238`](https://github.com/mohamadar77/storage-request-operator/tree/09c1238a22ae902d437684169a587da8d0aef80f). It is a trial, **not for merge**: copy files from it as told below. Keep the branch until PR 4 has merged
 
 Everything the design listed as "not verified yet" has now been run on real Kind
@@ -18,7 +18,7 @@ One item is one PR off `main`. Do them in this order.
 | 2 | CI-2 fast checks | PR 1 | – |
 | 3 | CI-3 E2E harness | PR 1, and PR 89 merged | `test/e2e/cluster/`, `test/e2e/auditcheck/`, `e2e.yml`, and one diff |
 | 4 | CI-4 coverage rule | PR 3 | `test/e2e/coverage/` |
-| 5 | Marker policy (design item D-1) | PR 3, owner approval | `config/policy/pvc-markers.yaml` |
+| 5 | Marker policy (design item D-1) | PR 3 | `config/policy/pvc-markers.yaml` |
 | 6–9 | CI-5 specs, one PR per shard | PR 4 | Scenarios in `hack/e2e/probe.sh` and `probe2.sh` |
 | 10 | CI-6 nightly | PR 4 | – |
 | 11 | CI-7 release | PRs 4 and 10 | The `release` job in `hack/e2e/spike-workflow.yml` |
@@ -214,7 +214,7 @@ exits 0 when a label filter matches nothing.
 
 ## PR 5: marker policy (design item D-1)
 
-**Needs the owner's approval**, because it adds a cluster-wide object to every install.
+**Approved by the owner on 2026-12-24.** It adds a cluster-wide object to every install.
 
 1. Copy `config/policy/pvc-markers.yaml`, add a `kustomization.yaml` there, and list `../policy` in `config/default/kustomization.yaml`. Kustomize prefixes both object names and the reference between them correctly.
 2. Mark D-1 as resolved in `design.md` section 19, and describe the policy in `operational-safety.md` and the RBAC section.
@@ -366,7 +366,7 @@ These cannot be settled before the work that creates them. None blocks PRs 1–1
 
 - [ ] After PR 1: require `CI gate` on `main`.
 - [ ] Now: turn on private vulnerability reporting, secret scanning, push protection, and Dependabot security updates.
-- [ ] Before PR 5: approve the marker policy.
+- [x] Approve the marker policy (2026-12-24).
 - [ ] Before PR 11: create the `release` environment with yourself as reviewer, and a rule that lets only you create `v*` tags.
 - [ ] After the first release: check that the GHCR package is public.
 
