@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright 2026.
@@ -45,7 +44,7 @@ const metricsServiceName = "storage-request-operator-controller-manager-metrics-
 // metricsRoleBindingName is the name of the RBAC that will be created to allow get the metrics data
 const metricsRoleBindingName = "storage-request-operator-metrics-binding"
 
-var _ = Describe("Manager", Ordered, func() {
+var _ = Describe("Manager", Ordered, Label("install"), func() {
 	var controllerPodName string
 
 	// Before running the tests, set up the environment by creating the namespace,

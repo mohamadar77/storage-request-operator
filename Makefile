@@ -71,28 +71,35 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 # - CERT_MANAGER_INSTALL_SKIP=true
 KIND_CLUSTER ?= storage-request-operator-test-e2e
 
+KIND_NODE_1.35 = kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+KIND_NODE_1.36 = kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+KIND_NODE_1.37 = kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+K8S_VERSION ?= 1.37
+# A Ginkgo label filter. Empty runs every shard.
+SHARD ?=
+E2E_OUT ?= $(CURDIR)/e2e-out
+# The suite gets its own kubeconfig, so it can never reach another cluster.
+setup-test-e2e test-e2e cleanup-test-e2e: export KUBECONFIG = $(LOCALBIN)/e2e.kubeconfig
+
 .PHONY: setup-test-e2e
-setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
-	@command -v $(KIND) >/dev/null 2>&1 || { \
-		echo "Kind is not installed. Please install Kind manually."; \
-		exit 1; \
-	}
-	@case "$$($(KIND) get clusters)" in \
-		*"$(KIND_CLUSTER)"*) \
-			echo "Kind cluster '$(KIND_CLUSTER)' already exists. Skipping creation." ;; \
-		*) \
-			echo "Creating Kind cluster '$(KIND_CLUSTER)'..."; \
-			$(KIND) create cluster --name $(KIND_CLUSTER) ;; \
-	esac
+setup-test-e2e: kind ## Create the Kind cluster for e2e tests, with the CSI driver
+	"$(KIND)" create cluster --name $(KIND_CLUSTER) --image $(KIND_NODE_$(K8S_VERSION)) --config test/e2e/cluster/kind.yaml --wait 120s
+	"$(KUBECTL)" apply -k test/e2e/cluster/csi
+	"$(KUBECTL)" rollout status statefulset/csi-hostpathplugin --timeout=180s
 
 .PHONY: test-e2e
-test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expected an isolated environment using Kind.
-	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e ./test/e2e/ -v -ginkgo.v
-	$(MAKE) cleanup-test-e2e
+test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests of one shard, or of all of them
+	@mkdir -p "$(E2E_OUT)"; trap '"$(KIND)" delete cluster --name $(KIND_CLUSTER)' EXIT; status=0; \
+	KIND="$(KIND)" KIND_CLUSTER="$(KIND_CLUSTER)" E2E_OUT="$(E2E_OUT)" go test -tags=e2e ./test/e2e/ \
+		-timeout 25m -v -ginkgo.v -ginkgo.timeout=20m \
+		-ginkgo.label-filter='$(SHARD)' -ginkgo.json-report="$(E2E_OUT)/report.json" || status=1; \
+	docker cp $(KIND_CLUSTER)-control-plane:/var/log/kubernetes/audit.log "$(E2E_OUT)/audit.log" || status=1; \
+	go run ./test/e2e/auditcheck "$(E2E_OUT)/audit.log" || status=1; \
+	exit $$status
 
 .PHONY: cleanup-test-e2e
 cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
-	@$(KIND) delete cluster --name $(KIND_CLUSTER)
+	@"$(KIND)" delete cluster --name $(KIND_CLUSTER)
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
@@ -186,13 +193,14 @@ $(LOCALBIN):
 
 ## Tool Binaries
 KUBECTL ?= kubectl
-KIND ?= kind
+KIND ?= $(LOCALBIN)/kind
 KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 
 ## Tool Versions
+KIND_VERSION ?= v0.33.0
 KUSTOMIZE_VERSION ?= v5.8.1
 CONTROLLER_TOOLS_VERSION ?= v0.22.0
 
@@ -211,6 +219,11 @@ GOLANGCI_LINT_VERSION ?= v2.13.1
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)
 	$(call go-install-tool,$(KUSTOMIZE),sigs.k8s.io/kustomize/kustomize/v5,$(KUSTOMIZE_VERSION))
+
+.PHONY: kind
+kind: $(KIND) ## Download kind locally if necessary.
+$(KIND): $(LOCALBIN)
+	$(call go-install-tool,$(KIND),sigs.k8s.io/kind,$(KIND_VERSION))
 
 .PHONY: controller-gen
 controller-gen: $(CONTROLLER_GEN) ## Download controller-gen locally if necessary.

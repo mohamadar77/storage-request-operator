@@ -22,3 +22,4 @@ coverage.out
 # Local test artifacts
 /tmp/
 /test-results/
+/e2e-out/

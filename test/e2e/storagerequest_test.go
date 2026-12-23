@@ -42,11 +42,8 @@ const srNamespace = "storagerequest-e2e"
 // drives binding, so a WaitForFirstConsumer class (the Kind default) works.
 var e2eStorageClass = os.Getenv("E2E_STORAGE_CLASS")
 
-// e2eExpandStorageClass, when set (E2E_EXPAND_STORAGE_CLASS), names a
-// StorageClass with allowVolumeExpansion=true for the expansion test. That test
-// is skipped when it is empty, because the default Kind provisioner (local-path)
-// does not support volume expansion.
-var e2eExpandStorageClass = os.Getenv("E2E_EXPAND_STORAGE_CLASS")
+// e2eExpandStorageClass allows volume expansion.
+const e2eExpandStorageClass = "csi-delete"
 
 // storageRequestManifest renders a StorageRequest. storageClass is omitted from
 // the spec when empty, so the cluster default is used.
@@ -185,7 +182,7 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 	})
 
 	Context("create, bind, and status", func() {
-		It("binds the PVC once a consumer schedules it and becomes Ready", func() {
+		It("binds the PVC once a consumer schedules it and becomes Ready", Label("core", "AC-1", "AC-5"), func() {
 			By("creating a StorageRequest")
 			apply(storageRequestManifest("app-data", "1Gi", "Retain", e2eStorageClass))
 
@@ -207,7 +204,7 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 			deletePod("marker-writer")
 		})
 
-		It("persists the marker file across pods", func() {
+		It("persists the marker file across pods", Label("core"), func() {
 			By("reading the marker back from a second pod")
 			apply(oneShotPodManifest("marker-reader", "app-data", "cat /data/marker"))
 			eventuallyValue("pod", "marker-reader", "{.status.phase}", "Succeeded", 2*time.Minute)
@@ -221,7 +218,7 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 	})
 
 	Context("safe updates", func() {
-		It("rejects an ordinary shrink without changing the PVC, and stays Ready", func() {
+		It("rejects an ordinary shrink without changing the PVC, and stays Ready", Label("core", "AC-7"), func() {
 			By("requesting a smaller size than the bound claim")
 			apply(storageRequestManifest("app-data", "500Mi", "Retain", e2eStorageClass))
 
@@ -240,10 +237,7 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 				`{.status.conditions[?(@.type=="Degraded")].reason}`, "AsExpected", 1*time.Minute)
 		})
 
-		It("expands a bound claim when the StorageClass allows it", func() {
-			if e2eExpandStorageClass == "" {
-				Skip("set E2E_EXPAND_STORAGE_CLASS to a StorageClass with allowVolumeExpansion=true")
-			}
+		It("expands a bound claim when the StorageClass allows it", Label("storage", "AC-6", "AC-8"), func() {
 			By("creating a StorageRequest on the expandable StorageClass with a consumer")
 			apply(storageRequestManifest("app-expand", "1Gi", "Delete", e2eExpandStorageClass))
 			apply(sleeperPodManifest("app-expand-consumer", "app-expand"))
@@ -267,7 +261,7 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 	})
 
 	Context("finalization", func() {
-		It("retains and detaches the PVC when deleted with onDelete=Retain", func() {
+		It("retains and detaches the PVC when deleted with onDelete=Retain", Label("core", "AC-10"), func() {
 			By("deleting the Retain request")
 			_, err := kubectl("delete", "storagerequest", "app-data", "--wait=true")
 			Expect(err).NotTo(HaveOccurred())
@@ -288,7 +282,7 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 		})
 
-		It("deletes the PVC when deleted with onDelete=Delete", func() {
+		It("deletes the PVC when deleted with onDelete=Delete", Label("core", "AC-11"), func() {
 			By("creating a Delete request and binding it with a one-shot consumer")
 			apply(storageRequestManifest("app-delete", "1Gi", "Delete", e2eStorageClass))
 			apply(oneShotPodManifest("app-delete-binder", "app-delete", "true"))
