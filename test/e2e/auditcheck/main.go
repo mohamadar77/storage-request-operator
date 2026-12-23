@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"time"
@@ -137,6 +138,7 @@ func check(events []event) (violations []string, created int) {
 	slices.SortStableFunc(events, func(a, b event) int { return a.Done.Compare(b.Done) })
 	current := map[string]*request{} // by namespace/name
 	creates := map[string]int{}
+	denied, allowed := map[string]bool{}, map[string]bool{} // by verb and resource
 	for _, e := range events {
 		if e.Stage != "ResponseComplete" {
 			continue
@@ -151,8 +153,14 @@ func check(events []event) (violations []string, created int) {
 			violations = append(violations, fmt.Sprintf("%s %s %s %s: %s", rule, e.Done.Format(time.RFC3339Nano),
 				e.Verb, key, fmt.Sprintf(format, args...)))
 		}
+		// The API server refuses valid calls for a moment while its RBAC cache is
+		// cold (right after install or its own restart). Only a call that is never
+		// allowed shows a missing permission.
+		call := e.Verb + " " + ref.Resource + "/" + ref.Subresource
 		if e.Annotations["authorization.k8s.io/decision"] == "forbid" {
-			fail("R6", "RBAC denied %s %s", ref.Resource, ref.Subresource)
+			denied[call] = true
+		} else {
+			allowed[call] = true
 		}
 		switch ref.Resource {
 		case "persistentvolumes", "pods", "nodes", "secrets", "volumeattachments":
@@ -166,6 +174,11 @@ func check(events []event) (violations []string, created int) {
 				r = *known
 			}
 			claimWrite(e, r, creates, fail)
+		}
+	}
+	for _, call := range slices.Sorted(maps.Keys(denied)) {
+		if !allowed[call] {
+			violations = append(violations, "R6 RBAC always denied "+call)
 		}
 	}
 	for _, n := range creates {

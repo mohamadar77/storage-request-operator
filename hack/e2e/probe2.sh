@@ -36,19 +36,23 @@ k delete pvc x; k delete storagerequest x --timeout=60s
 
 echo "== E07 no default class, then one"
 kubectl annotate sc standard storageclass.kubernetes.io/is-default-class-
-sed 's/name: app-data/name: nodef/' config/samples/storage_v1alpha1_storagerequest.yaml | k apply -f -; sleep 5
+sed 's/name: app-data/name: nodef/; s/20Gi/1Gi/' config/samples/storage_v1alpha1_storagerequest.yaml | k apply -f -; sleep 5
 echo "no default: $(st nodef) class=[$(k get pvc nodef -o jsonpath='{.spec.storageClassName}')]"
 kubectl annotate sc csi-delete storageclass.kubernetes.io/is-default-class=true
 check "class assigned later" until_eq csi-delete k get pvc nodef -o jsonpath='{.spec.storageClassName}'
-k patch storagerequest nodef --type merge -p '{"spec":{"storage":{"size":"1Gi"}}}'; pod nodef; sleep 20; echo "assigned: $(st nodef)"
+pod nodef; check "Ready with the late class" ready nodef
 
 echo "== E25 metrics refused without permission"
-kubectl -n $NS create sa nobody; T=$(kubectl -n $NS create token nobody)
-SVC=https://storage-request-operator-controller-manager-metrics-service.$OPNS:8443/metrics
-code() { k exec use-m -- sh -c "wget -S -O /dev/null --no-check-certificate --header 'Authorization: Bearer $1' $SVC 2>&1 | grep -oE 'HTTP/[0-9.]+ [0-9]+' | tail -1"; }
-echo "without permission: $(code "$T")  no token: $(code "")"
+k create sa nobody; T=$(k create token nobody)
+kubectl -n $OPNS port-forward svc/$OPD-metrics-service 18443:8443 >/dev/null 2>&1 & PF=$!; sleep 4
+code() { curl -sk -o /dev/null -w '%{http_code}' ${1:+-H "Authorization: Bearer $1"} https://localhost:18443/metrics; }
+check "no token: 401" until_eq 401 code; check "no permission: 403" until_eq 403 code "$T"
 kubectl create clusterrolebinding m --clusterrole=storage-request-operator-metrics-reader --serviceaccount=$NS:nobody
-sleep 1; echo "with permission: $(code "$T")"
+check "with permission: 200" until_eq 200 code "$T"; kill $PF
+
+echo "== E29 permissions"
+SA=system:serviceaccount:$OPNS:$OPD
+for n in $NS $OPNS; do echo "PERMS $n"; kubectl auth can-i --list --as=$SA --as-group=system:serviceaccounts -n $n | grep -v '\[/'; done
 
 echo "== E27 remove the operator, keep CRD and requests, reinstall"
 kubectl -n $OPNS delete deploy $OPD --wait; size m 2Gi; sr late 1Gi csi-delete Delete

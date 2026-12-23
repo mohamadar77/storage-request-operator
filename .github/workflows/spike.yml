@@ -72,16 +72,17 @@ jobs:
           kind create cluster --name kind --image "$NODE" --config test/e2e/cluster/kind.yaml --wait 120s
           kubectl apply -k test/e2e/cluster/csi && kubectl rollout status statefulset/csi-hostpathplugin --timeout=180s
         env: {NODE: "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"}
-      - run: go test -tags=e2e ./test/e2e/ -timeout 25m -v -ginkgo.v -ginkgo.timeout=20m -ginkgo.json-report=report.json
+      - run: go test -tags=e2e ./test/e2e/ -timeout 25m -v -ginkgo.v -ginkgo.timeout=20m -ginkgo.json-report="$PWD/report.json"
         env: {KIND_CLUSTER: kind, CERT_MANAGER_INSTALL_SKIP: "true", E2E_EXPAND_STORAGE_CLASS: csi-delete}
       - name: Real report through the coverage checker (no labels yet, so it must complain)
         run: |
-          go run ./test/e2e/coverage test/e2e/coverage/known-gaps.txt test/e2e/report.json && exit 1
+          go run ./test/e2e/coverage test/e2e/coverage/known-gaps.txt report.json | tee out || true
+          grep -q "AC-1 has no passing spec" out
           docker cp kind-control-plane:/var/log/kubernetes/audit.log . && go run ./test/e2e/auditcheck audit.log
       - name: A label filter that matches nothing must not look like success
         run: |
-          go test -tags=e2e ./test/e2e/ -ginkgo.label-filter=nosuch -ginkgo.json-report=none.json -ginkgo.dry-run; echo "exit $?"
-          go run ./test/e2e/coverage test/e2e/coverage/known-gaps.txt test/e2e/none.json | head -2
+          go test -tags=e2e ./test/e2e/ -ginkgo.label-filter=nosuch -ginkgo.json-report="$PWD/none.json" -ginkgo.dry-run; echo "exit $?"
+          go run ./test/e2e/coverage test/e2e/coverage/known-gaps.txt none.json | head -2
   release:
     name: Release rehearsal
     runs-on: ubuntu-latest

@@ -54,6 +54,8 @@ func TestCheck(t *testing.T) {
 		"reads a secret": {append(start, line(4, operator, "get", "secrets", "200", "{}", "{}", "")), "R6"},
 		"denied by RBAC": {append(start, line(4, operator, "list", "leases", "403", "{}", "{}",
 			`"authorization.k8s.io/decision":"forbid"`)), "R6"},
+		"denied only while RBAC was cold": {append(start, line(4, operator, "list", "leases", "403", "{}", "{}",
+			`"authorization.k8s.io/decision":"forbid"`), line(5, operator, "list", "leases", "200", "{}", "{}", "")), ""},
 		"someone else may do anything": {append(start, line(4, user, "delete", pvcs, "200", "{}", pvc, "")), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
