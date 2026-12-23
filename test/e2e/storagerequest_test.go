@@ -327,6 +327,21 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 	// Keep this last: if the guard fails, it takes the CRD or the operator away
 	// from every spec after it.
 	Context("uninstall guard", func() {
+		// inOperatorNamespace runs a kubectl subcommand in the operator namespace.
+		inOperatorNamespace := func(args ...string) (string, error) {
+			return utils.Run(exec.Command("kubectl", append([]string{"-n", namespace}, args...)...))
+		}
+
+		// Not DeferCleanup: after the last spec, Ginkgo runs that only after
+		// AfterAll, whose make undeploy refuses while the claim is there.
+		AfterEach(func() {
+			By("emptying the operator namespace, so that AfterAll can undeploy")
+			for _, kind := range []string{"storagerequest", "pvc"} {
+				_, err := inOperatorNamespace("delete", kind, "app-undeploy", "--ignore-not-found", "--timeout=2m")
+				Expect(err).NotTo(HaveOccurred())
+			}
+		})
+
 		It("refuses to remove the CRD while a request exists", func() {
 			apply(storageRequestManifest("app-guard", "1Gi", "Delete", e2eStorageClass))
 
@@ -343,16 +358,6 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 		})
 
 		It("refuses to undeploy while the operator namespace holds a request or a retained claim", func() {
-			inOperatorNamespace := func(args ...string) (string, error) {
-				return utils.Run(exec.Command("kubectl", append([]string{"-n", namespace}, args...)...))
-			}
-			DeferCleanup(func() {
-				for _, kind := range []string{"storagerequest", "pvc"} {
-					_, err := inOperatorNamespace("delete", kind, "app-undeploy", "--ignore-not-found", "--timeout=2m")
-					Expect(err).NotTo(HaveOccurred())
-				}
-			})
-
 			applyIn(namespace, storageRequestManifest("app-undeploy", "1Gi", "Retain", e2eStorageClass))
 			Eventually(func() error {
 				_, err := inOperatorNamespace("get", "pvc", "app-undeploy")
