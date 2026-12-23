@@ -94,6 +94,7 @@ The supported platform matrix is a release gate and must be filled in before pub
 - [Architecture](docs/architecture.md) — control flow and component responsibilities
 - [API reference](docs/api.md) — spec, status, conditions, and mutability
 - [Implementation plan](docs/implementation-plan.md) — milestones and engineering tasks
+- [Next-step plan](docs/next-steps-plan.md) — ordered steps to the first production release
 - [Development guide](docs/development.md) — toolchain versions and local checks
 - [Testing strategy](docs/testing-strategy.md) — unit, envtest, and CSI-backed E2E
 - [Operational safety](docs/operational-safety.md) — ownership, resize, and deletion safeguards
