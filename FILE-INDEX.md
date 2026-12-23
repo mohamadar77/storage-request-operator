@@ -44,6 +44,7 @@ A map of the repository. The approved design at `docs/design.md` is the canonica
 - `docs/next-steps-plan.md` — ordered steps from milestone 8 to the first production release
 - `docs/ci-architecture.md` — proposed CI, E2E coverage, and release design
 - `docs/ci-handoff.md` — step-by-step instructions, decisions, and test evidence for building that pipeline
+- `docs/ci-session-context.md` — state, reference code, and known problems for whoever continues the pipeline work
 - `docs/development.md`, `docs/repository-setup.md`
 
 ## Repository automation

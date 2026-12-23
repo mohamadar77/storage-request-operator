@@ -10,6 +10,8 @@ clusters in GitHub Actions. PRs 1, 3, and 4 were also carried out on the spike. 
 
 ## Start here
 
+Current state, extra reference code, and known problems: [`ci-session-context.md`](ci-session-context.md).
+
 One item is one PR off `main`. Do them in this order.
 
 | PR | Item | Depends on | Copy from the spike |
