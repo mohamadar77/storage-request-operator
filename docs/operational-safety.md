@@ -40,6 +40,46 @@ The PVC intentionally has no owner reference. The operator finalizer owns cleanu
 
 Deleting the PVC is not equivalent to guaranteed backend deletion. The PV reclaim policy determines what happens to the backing storage. `Retain` is not a backup.
 
+## Removing the operator
+
+Deleting the CRD deletes every `StorageRequest` in the cluster. If the operator is
+running, it then deletes the PVCs of those set to `onDelete: Delete`. If it is not
+running, the requests and the CRD stay `Terminating` until it is deployed again.
+
+The Makefile targets guard against this:
+
+- `make undeploy` removes the operator but keeps the CRD, the requests, and their
+  PVCs. It also deletes the operator's own namespace, so it refuses while that
+  namespace holds a request or any PVC. This includes PVCs kept by
+  `onDelete: Retain`, which do not survive the deletion of their namespace.
+- `make uninstall` removes the CRD. It refuses while any request exists.
+- Both refuse when they cannot check, for example because the cluster is
+  unreachable or you may not list these objects.
+
+Avoid creating requests in the operator's namespace.
+
+To remove everything:
+
+1. Check the `onDelete` policy of each request, then delete the requests while the
+   operator is running.
+2. Wait until `kubectl get storagerequests -A` shows none.
+3. If the operator's namespace still holds PVCs, save the data you need, then
+   delete them.
+4. Run `make undeploy`, then `make uninstall`.
+
+While the operator is undeployed, a deleted request stays `Terminating` on its
+finalizer. Deploy the operator again to finish the deletion.
+
+`make uninstall force=true` skips the check and can delete data. It works only on
+the command line, not as an environment variable, and `make undeploy` has no such
+option. It does not bypass finalization: the operator still applies the `onDelete`
+policy of each request.
+
+The guard covers only these two targets: `kubectl delete crd`, or
+`kubectl delete -f` on a manifest that contains the CRD, is not checked. Do not
+create requests while uninstalling, because the check runs once, before the
+deletion.
+
 ## Recovery rules
 
 - Transient Kubernetes API errors: return an error for controller-runtime retry.

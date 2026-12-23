@@ -71,6 +71,9 @@ make lint        # golangci-lint (with Go 1.27 locally: GOTOOLCHAIN=go1.26.0 mak
 make test-e2e    # CSI-backed E2E (requires kind + Docker); milestone 8
 ```
 
+`make undeploy` keeps the CRD, and `make uninstall` refuses to remove it while any
+`StorageRequest` exists. See [removing the operator](operational-safety.md#removing-the-operator).
+
 The `e2e` suite is guarded by a `//go:build e2e` tag, so `go test ./...` does not
 run it. Run it explicitly with `make test-e2e` against a disposable cluster.
 

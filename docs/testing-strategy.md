@@ -58,6 +58,9 @@ manager image, deploys the operator, and runs the specs. It needs Docker and
 `test/e2e/storagerequest_test.go` covers the StorageRequest lifecycle: create →
 `Bound` → `Ready=True`, marker-file persistence across two pods (steps 1–3),
 ordinary-shrink rejection (step 6), and Retain/Delete finalization (steps 8–9).
+It also checks that `make uninstall` refuses while a request exists, and that
+`make undeploy` keeps the CRD and refuses while the operator's namespace holds a
+request or a retained PVC.
 Binding is driven by a consumer pod, so a `WaitForFirstConsumer` StorageClass
 (the Kind default) works without extra configuration. Environment variables:
 
@@ -76,5 +79,8 @@ convergence (step 11). The controller-side behavior of all three is covered by
 the envtest suites; the E2E gaps are tracked in the milestone-8 issues.
 
 ## Acceptance gate
+
+How CI enforces this gate, and which criteria have an E2E spec today, is in
+[`ci-architecture.md`](ci-architecture.md#e2e-coverage).
 
 The complete acceptance checklist is in section 12 of `design.md`. All criteria must pass before production deployment. Record the cluster version, OpenShift release where applicable, CSI driver, StorageClass configuration, and test outcome for each E2E matrix entry.
