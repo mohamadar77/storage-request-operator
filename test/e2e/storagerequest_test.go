@@ -36,6 +36,9 @@ import (
 // not disturb the manager deployment.
 const srNamespace = "storagerequest-e2e"
 
+// storageRequestCRD is the name of the StorageRequest CRD.
+const storageRequestCRD = "storagerequests.storage.base-domain.io"
+
 // e2eStorageClass selects the StorageClass for the lifecycle tests. Empty means
 // the cluster default (on Kind, the local-path provisioner). Override with
 // E2E_STORAGE_CLASS. The class must support dynamic provisioning. A consumer pod
@@ -175,13 +178,22 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 	})
 
 	AfterAll(func() {
+		// Wait for the namespace to go while the operator still runs: only the
+		// operator removes the finalizer of the requests left in it.
 		By("deleting the test namespace")
-		_, _ = utils.Run(exec.Command("kubectl", "delete", "ns", srNamespace,
-			"--ignore-not-found", "--wait=false"))
-		By("undeploying the controller-manager")
-		_, _ = utils.Run(exec.Command("make", "undeploy", "ignore-not-found=true"))
+		_, err := utils.Run(exec.Command("kubectl", "delete", "ns", srNamespace,
+			"--ignore-not-found", "--timeout=3m"))
+		Expect(err).NotTo(HaveOccurred(), "The test namespace was not deleted")
+
+		By("undeploying the controller-manager, which must keep the CRD")
+		_, err = utils.Run(exec.Command("make", "undeploy", "ignore-not-found=true"))
+		Expect(err).NotTo(HaveOccurred(), "Failed to undeploy the controller-manager")
+		_, err = utils.Run(exec.Command("kubectl", "get", "crd", storageRequestCRD))
+		Expect(err).NotTo(HaveOccurred(), "make undeploy removed the StorageRequest CRD")
+
 		By("uninstalling the CRDs")
-		_, _ = utils.Run(exec.Command("make", "uninstall", "ignore-not-found=true"))
+		_, err = utils.Run(exec.Command("make", "uninstall", "ignore-not-found=true"))
+		Expect(err).NotTo(HaveOccurred(), "Failed to uninstall the CRDs")
 	})
 
 	Context("create, bind, and status", func() {
@@ -302,6 +314,25 @@ var _ = Describe("StorageRequest lifecycle", Ordered, func() {
 
 			By("observing the PVC be removed")
 			expectPVCGone("app-delete", 2*time.Minute)
+		})
+	})
+
+	// Keep this last: if the guard fails, it takes the CRD away from every spec
+	// after it.
+	Context("uninstall guard", func() {
+		It("refuses to remove the CRD while a request exists", func() {
+			apply(storageRequestManifest("app-guard", "1Gi", "Delete", e2eStorageClass))
+
+			out, err := utils.Run(exec.Command("make", "uninstall"))
+			Expect(err).To(HaveOccurred(), "make uninstall ran although a request exists")
+			Expect(out).To(ContainSubstring(srNamespace + "/app-guard"))
+
+			By("finding the CRD and the request untouched")
+			Expect(mustGet("crd", storageRequestCRD, "{.metadata.deletionTimestamp}")).To(BeEmpty())
+			Expect(mustGet("storagerequest", "app-guard", "{.metadata.deletionTimestamp}")).To(BeEmpty())
+
+			_, err = kubectl("delete", "storagerequest", "app-guard", "--timeout=2m")
+			Expect(err).NotTo(HaveOccurred())
 		})
 	})
 })

@@ -40,6 +40,36 @@ The PVC intentionally has no owner reference. The operator finalizer owns cleanu
 
 Deleting the PVC is not equivalent to guaranteed backend deletion. The PV reclaim policy determines what happens to the backing storage. `Retain` is not a backup.
 
+## Removing the operator
+
+Deleting the CRD deletes every `StorageRequest` in the cluster. If the operator is
+running, it then deletes the PVCs of those set to `onDelete: Delete`. If it is not
+running, the requests and the CRD stay `Terminating` until it is deployed again.
+
+The Makefile targets guard against this:
+
+- `make undeploy` removes the operator but keeps the CRD, the requests, and their
+  PVCs. It refuses if the operator's own namespace holds requests, because it
+  deletes that namespace and everything in it.
+- `make uninstall` removes the CRD. It refuses while any request exists.
+- Both refuse when they cannot check, for example because the cluster is
+  unreachable or you may not list requests.
+
+To remove everything:
+
+1. Check the `onDelete` policy of each request, then delete the requests while the
+   operator is running.
+2. Wait until `kubectl get storagerequests -A` shows none.
+3. Run `make undeploy`, then `make uninstall`.
+
+While the operator is undeployed, a deleted request stays `Terminating` on its
+finalizer. Deploy the operator again to finish the deletion.
+
+`force=true` skips the check and can delete data. The guard covers only these two
+targets: `kubectl delete crd`, or `kubectl delete -f` on a manifest that contains
+the CRD, is not checked. Do not create requests while uninstalling, because the
+check runs once, before the deletion.
+
 ## Recovery rules
 
 - Transient Kubernetes API errors: return an error for controller-runtime retry.

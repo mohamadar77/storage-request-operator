@@ -158,13 +158,23 @@ ifndef ignore-not-found
   ignore-not-found = false
 endif
 
+# Set force=true to let uninstall and undeploy continue even though that deletes
+# StorageRequests. This can delete data; see docs/operational-safety.md.
+ifndef force
+  force = false
+endif
+
+# The namespace the operator is deployed to, which undeploy deletes.
+OPERATOR_NAMESPACE = $(shell sed -n 's/^namespace: *//p' config/default/kustomization.yaml)
+
 .PHONY: install
 install: manifests kustomize ## Install CRDs into the K8s cluster specified in ~/.kube/config.
 	@out="$$( "$(KUSTOMIZE)" build config/crd 2>/dev/null || true )"; \
 	if [ -n "$$out" ]; then echo "$$out" | "$(KUBECTL)" apply -f -; else echo "No CRDs to install; skipping."; fi
 
 .PHONY: uninstall
-uninstall: manifests kustomize ## Uninstall CRDs from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
+uninstall: manifests kustomize ## Uninstall CRDs from the K8s cluster specified in ~/.kube/config. Refuses while StorageRequests exist unless force=true. Call with ignore-not-found=true to ignore resource not found errors during deletion.
+	@if [ "$(force)" != "true" ]; then KUBECTL="$(KUBECTL)" hack/check-no-storagerequests.sh; fi
 	@out="$$( "$(KUSTOMIZE)" build config/crd 2>/dev/null || true )"; \
 	if [ -n "$$out" ]; then echo "$$out" | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -; else echo "No CRDs to delete; skipping."; fi
 
@@ -174,8 +184,9 @@ deploy: manifests kustomize ## Deploy controller to the K8s cluster specified in
 	"$(KUSTOMIZE)" build config/default | "$(KUBECTL)" apply -f -
 
 .PHONY: undeploy
-undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
-	"$(KUSTOMIZE)" build config/default | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
+undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Keeps the CRD and StorageRequests; refuses if the operator namespace holds any unless force=true. Call with ignore-not-found=true to ignore resource not found errors during deletion.
+	@if [ "$(force)" != "true" ]; then KUBECTL="$(KUBECTL)" hack/check-no-storagerequests.sh -n "$(OPERATOR_NAMESPACE)"; fi
+	"$(KUSTOMIZE)" build config/undeploy | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
 
 ##@ Dependencies
 
