@@ -77,4 +77,7 @@ the envtest suites; the E2E gaps are tracked in the milestone-8 issues.
 
 ## Acceptance gate
 
+How CI enforces this gate, and which criteria have an E2E spec today, is in
+[`ci-architecture.md`](ci-architecture.md#e2e-coverage).
+
 The complete acceptance checklist is in section 12 of `design.md`. All criteria must pass before production deployment. Record the cluster version, OpenShift release where applicable, CSI driver, StorageClass configuration, and test outcome for each E2E matrix entry.

@@ -757,6 +757,26 @@ This document is approved as the implementation contract for v1alpha1. The appro
 - [Kubebuilder: Using Finalizers](https://book.kubebuilder.io/reference/using-finalizers.html)
 - [Kubebuilder: Predicates and Watches](https://kubebuilder.io/reference/watching-resources/predicates-with-watch)
 
+## 19. Open design items for v1.2
+
+This list is a to-do, not part of the v1.1 contract. Each item needs a decision
+before the work that depends on it starts. Step and CI numbers refer to
+[`next-steps-plan.md`](next-steps-plan.md).
+
+| ID | Gap | Proposed resolution | Decide before |
+|---|---|---|---|
+| D-1 | **`patch` on a PVC is enough to have it deleted.** Anyone who can patch a PVC and create a same-name request can add the request's UID to the claim. The operator then treats it as its own (section 5.3, rule 1) and deletes it under `onDelete: Delete`, although that user may not delete PVCs | Ship a `ValidatingAdmissionPolicy` that lets only the operator set or change the identity markers in section 5.1. It needs no webhook and is stable since Kubernetes 1.30. Test it in E2E | Step 5 |
+| D-2 | **No upgrade or rollback contract.** Nothing says what an older operator must do with objects written by a newer one, or which upgrade paths are supported | Support upgrading from, and rolling back to, the previous minor release. Never rename the finalizer or identity markers. New status fields stay optional | Step 21 |
+| D-3 | **The install bundle contains the CRD.** `kubectl delete -f install.yaml` would delete every request, and with it the PVCs set to `Delete`. The guard in step 3 covers only `make` | Publish the CRD and the operator as separate files | CI-7 |
+| D-4 | **Two condition reasons are missing from the contract.** The code reports `InvalidSpec` and `ResizeRejected`; section 4.5 lists neither | Add both to sections 4.5 and 8 | Step 5 |
+| D-5 | **Readiness does not mean ready.** `/readyz` always succeeds, even before the caches have synced, so a rollout can replace a working replica with one that cannot work yet | Report ready only after the caches sync | Step 17 |
+| D-6 | **A claim can stay `Pending` forever unnoticed.** The request reports `Provisioning` with no time limit, metric, or alert | Keep the condition, because waiting for a first consumer is normal. Add a metric for time spent provisioning, and an alert | Step 18 |
+| D-7 | **No rule for supported Kubernetes versions.** The baseline is 1.29+, but only 1.37 has been tested | Support the minor versions Kubernetes itself supports, today 1.35–1.38, and raise the baseline to match | CI-6 |
+| D-8 | **No service objectives.** Section 11 sets no measurable target for speed, failover, or errors | Adopt the targets in phase 3 of the plan once the load test confirms them | Step 19 |
+| D-9 | **The API accepts more than is tested.** `Block`, `ReadWriteOncePod`, `ReadWriteMany`, and `ReadOnlyMany` have no E2E item in section 12.3 | Test the first two in Kind. Document the other two as accepted but not verified until a multi-node cluster is available | CI-5 |
+| D-10 | **No artifact contract.** The registry, image name, platforms, and signing are undefined, and the binary does not report its version | GitHub Container Registry, amd64 and arm64, signed by digest. Log the version at startup and export it as a metric | CI-7 |
+| D-11 | **No vulnerability policy.** Nothing says which releases get fixes, how fast, or how often base images are refreshed | Fix the latest minor release. Rescan it nightly. State response times in `SECURITY.md` | CI-7 |
+
 ---
 
 **Summary of the safety contract:** this operator creates and manages a PVC, never a PV or backend volume directly; it never silently adopts an unrelated claim, never reduces actual volume capacity, never automatically replaces a previously observed missing claim, and never deletes a PVC unless the user selected `onDelete: Delete` and both available identity checks (request UID annotation and recorded PVC UID) match the deleting custom resource.
