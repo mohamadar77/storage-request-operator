@@ -47,6 +47,10 @@ lets someone who may only patch a PVC have it deleted.
 
 ## Phase 1: missing implementation
 
+Steps 4 to 8 are worked out, with code and tests, in
+[`phase-1-design.md`](phase-1-design.md), which is waiting for approval. It also adds
+two fixes that are not in this table.
+
 | Step | Change | Done when |
 |---|---|---|
 | 3 | **Uninstall guard.** `make uninstall` refuses while requests exist, unless forced. `make undeploy` leaves the CRD in place | It refuses when requests exist and when the cluster cannot be reached |
