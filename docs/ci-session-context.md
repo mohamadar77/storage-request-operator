@@ -16,12 +16,13 @@ Snapshot of 2026-12-24. Read this first, then follow [`ci-handoff.md`](ci-handof
 
 ## Reference code
 
-Branch `spike/ci-harness`, not for merge. Two commits matter:
+Branch `spike/ci-harness`, not for merge. Three commits matter:
 
 | Commit | Contains | Confidence |
 |---|---|---|
 | `09c1238` | Everything the handoff tells you to copy | Ran green in CI |
-| `5fa7f0d` | The code below, on top of `main` with PR 89 | **Compiles only.** Its CI run was not checked; read that first |
+| `5fa7f0d` | The code below, on top of `main` with PR 89 | Ran green in CI once: all five shards, coverage, and `CI gate` ([run](https://github.com/mohamadar77/storage-request-operator/actions/runs/51455146159)) |
+| `fdbf6de` | A fix to the fuzz test only | Fuzzed locally for 30 s, no failure |
 
 | File in `5fa7f0d` | Use it in | Design |
 |---|---|---|
@@ -31,7 +32,7 @@ Branch `spike/ci-harness`, not for merge. Two commits matter:
 | `test/e2e/resize_test.go` | PR 7 | E14. Pattern for `storage` specs |
 | `test/e2e/disruption_test.go` | PRs 8 and 10 | E21 and E23. Creates 60 requests in the background and kills a process once the first claim exists. E21 also fails if all claims already existed |
 | `config/policy/`, `config/default/kustomization.yaml`, `test/e2e/policy_test.go` | PR 5 | The policy as part of the install, and its spec |
-| `api/v1alpha1/validation_fuzz_test.go` | PR 10 | Fuzz test, see below |
+| `api/v1alpha1/validation_fuzz_test.go` | PR 10 | Fuzz test; take it from `fdbf6de` |
 
 To write another spec: make a namespace with `newNamespace`, apply manifests,
 wait with `eventually` or `eventuallyReady`, and set one shard label plus the
@@ -39,7 +40,7 @@ wait with `eventually` or `eventuallyReady`, and set one shard label plus the
 
 ## Known problems
 
-- **The fuzz test hangs on the size `1e2148483647`.** Not diagnosed: the time may go into Kubernetes' `ParseQuantity` or into our validation. If it is ours, it is a bug in `validation.go`. The CRD rule limits exponents to two digits, so the API server should refuse such a size first. Add the input as a seed only once this is understood, or `make test` will hang.
+- **`ParseQuantity` in Kubernetes hangs on some sizes**, such as `1e2148483647`. The time goes there, before our validation runs, so it is not a bug in `validation.go`. The CRD rule limits exponents to two digits. The fuzz test skips longer ones; keep that skip.
 - Linting `5fa7f0d` with the `e2e` tag still reports the word `get` repeated (`goconst`) and one overlong line in `e2e_test.go`. That line is inside a raw string, so it cannot simply be split.
 - `nightly.yml` and `release.yml` are not written. The handoff specifies their jobs, permissions, and pinned actions.
 
