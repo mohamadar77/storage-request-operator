@@ -1,8 +1,8 @@
 # Phase 1: detailed plan and low-level design
 
 - **Status:** Proposed, waiting for the owner (2026-12-24)
-- **Approved so far:** decisions [1, 2, 3, 5, and 6](#decisions-needed), for the design only. Do not implement them until the owner says so
-- **Covers:** steps 4 to 8 of the [next-step plan](next-steps-plan.md), the rest of phase 1, and two data-safety decisions from the architecture review of `a9be88a`
+- **Approved so far:** decisions [1, 2, 3, and 5 to 9](#decisions-needed), for the design only. Do not implement them until the owner says so
+- **Covers:** steps 4 to 8 of the [next-step plan](next-steps-plan.md), the rest of phase 1, and five decisions from the architecture review of `a9be88a`
 - **Contract:** [`design.md`](design.md) v1.1 stays authoritative until PR 3 below is approved
 - **Baseline:** `main` at `a9be88a`. Line numbers refer to that commit
 
@@ -12,9 +12,10 @@ results are under [Evidence](#evidence). Tests are described, not printed.
 
 ## Summary
 
-Seven small pull requests finish phase 1. After them, a refused claim, a blocked
-deletion, and a waiting deletion are all visible in the request's status. Today
-none of them is. A late change to the deletion policy can also no longer delete data.
+Ten small pull requests finish phase 1. After them, a refused claim, a failing
+expansion, a blocked deletion, and a waiting deletion are all visible in the
+request's status. Today none of them is. A late change to the deletion policy can
+also no longer delete data.
 
 | PR | Plan step | Change | Needs | Production code |
 |---|---|---|---|---|
@@ -25,11 +26,15 @@ none of them is. A late change to the deletion policy can also no longer delete 
 | [5](#pr-5-report-deletion-progress) | 7 | Report deletion progress | PR 4 | 75 lines |
 | [6](#pr-6-json-logs) | 8 | JSON logs | – | 15 lines |
 | [7](#pr-7-freeze-the-deletion-policy) | New | **Data safety:** fix the deletion policy at the moment of deletion | PR 3 | 35 lines and one policy |
+| [8](#pr-8-recover-from-failed-expansions) | New | Show lasting expansion errors, and let users back out | PR 3 | 55 lines |
+| [9](#pr-9-refuse-impossible-specs) | New | Refuse specs that can never work | PR 3 | 15 lines and the CRD |
+| [10](#pr-10-finish-a-blocked-deletion) | New | Finish a `Delete` whose claim is already gone | PR 3 | 10 lines |
 
 PRs 1, 2, 3, and 6 do not depend on each other and can be open at the same time.
-Merge PR 7 right after PR 3, because it prevents data loss. It comes last on this
-page only so that the other PRs keep their numbers.
-No PR changes the CRD schema or the operator's permissions.
+Merge PR 7 right after PR 3, because it prevents data loss. It comes late on this
+page only so that the other PRs keep their numbers. PRs 8, 9, and 10 do not depend on
+each other. Only PR 9 changes the CRD schema, and no PR changes the operator's
+permissions.
 
 ### Found while designing
 
@@ -42,10 +47,15 @@ No PR changes the CRD schema or the operator's permissions.
    needed. This makes step 20 much smaller. See [ADR 0002](#adr-0002).
 3. **A refused PVC deletion is as invisible as a refused creation.** The plan
    covers only creation. PR 5 handles both with the same code.
+4. **Kubernetes does not report every failed expansion on the claim.** After an
+   unclear answer from the storage driver, such as `ResourceExhausted`, the error
+   appears only in the claim's Events, and a lower size has no effect until the
+   driver gives a clear answer. The operator cannot change that. See
+   [PR 8](#which-errors-count).
 
 ## Decisions needed
 
-All six belong to PR 3. PRs 1, 2, and 6 can start without them.
+All nine belong to PR 3. PRs 1, 2, and 6 can start without them.
 
 | # | Decision | Recommendation | If you say no |
 |---|---|---|---|
@@ -55,6 +65,9 @@ All six belong to PR 3. PRs 1, 2, and 6 can start without them.
 | 4 | Reattach retained claims by setting `request-uid`, never automatically | Yes, and require it for `v0.1.0` | Restored and retained claims stay unmanaged |
 | 5 | Fix the deletion policy at the moment of deletion, with a check in the operator and an admission policy ([PR 7](#pr-7-freeze-the-deletion-policy)) | **Approved 2026-12-24, with one point to confirm:** the approval covered an unseen switch to `Delete`, but any unseen spec change [keeps the claim](#watch-out-for-3). The Event name `DeletePolicyNotApplied` is still a proposal | A claim that was `Retain` when its request was deleted can still be deleted |
 | 6 | Publish the CRD and the operator as [two files](#text-for-section-11) (design item D-3) | **Approved 2026-12-24.** Installing takes two steps | Deleting the install file deletes every request, and the PVCs of those set to `Delete` |
+| 7 | Allow a lower size after any expansion error that Kubernetes reports on the claim, never at or below the actual capacity, and show a lasting error as `Degraded` ([PR 8](#pr-8-recover-from-failed-expansions)) | **Approved 2026-12-24, with one value to confirm:** an error counts as lasting after [10 minutes](#why-10-minutes) | A user whose expansion keeps failing sees only `Resizing` and cannot go back |
+| 8 | Refuse malformed class names, and `ReadWriteOncePod` together with another mode, in the CRD ([PR 9](#pr-9-refuse-impossible-specs)) | **Approved 2026-12-24** | Such a request is accepted, and its claim is refused forever |
+| 9 | Finish a `Delete` once the recorded claim is provably gone, and leave a new claim with that name alone ([PR 10](#pr-10-finish-a-blocked-deletion)) | **Approved 2026-12-24.** A request that never recorded a claim [stays blocked](#watch-out-for-6) | Such a request stays until someone removes its finalizer by hand |
 
 Decision 3 only approves the policy. The policy itself ships in the CI track,
 which already has a tested version (`config/policy/pvc-markers.yaml` on the branch
@@ -64,7 +77,8 @@ Decision 6 is the same: the files ship with the release workflow (CI-7), which
 already plans `crds.yaml` and `operator.yaml`. PR 3 only writes the rule down.
 
 Both admission policies need Kubernetes 1.30 or later, so the 1.29 baseline has to
-go up. How far is design item D-7, which is still open.
+go up. How far is design item D-7, which is still open. Decision 8 needs 1.30 too, for
+[requests that already exist](#requests-that-already-exist).
 
 ## Status after phase 1
 
@@ -80,6 +94,9 @@ New or changed rows are in bold. "Requeue" is the wait until the next attempt.
 | **`Delete`: claim still terminating** | `False/Deleting` | `False/AsExpected` | `PVCDeletionRequested`, once | 30 s |
 | **`Delete`: ownership not proven** | `False/OwnershipMismatch` | `True/OwnershipMismatch` | One Warning (today: one every 30 s) | 30 s |
 | **`Delete`: deletion refused** | `False/PVCDeleteRejected` | `True/PVCDeleteRejected` | One Warning | 30 s |
+| **`Delete`: recorded claim gone, and its name reused** | Request is gone | – | One Warning, `OwnershipMismatch` | – |
+| **Expansion error reported on the claim** for less than 10 minutes | `False/Resizing` | `False/AsExpected` | `PVCResizing`, once | 30 s |
+| **Expansion error reported on the claim** for longer | `False/Resizing` | `True/ResizeFailed` | One Warning | 30 s |
 
 A Warning is sent when the `Degraded` reason changes, which `recordTransitions`
 already does. If the request already reported `OwnershipMismatch` before it was
@@ -219,13 +236,17 @@ Restore PVCs first, then `StorageRequest` objects.
 |---|---|
 | Header | Version 1.2 and the new date |
 | 4.4 | Add: "`Ready=False`, reason `Deleting`, from the first reconcile that sees the deletion until the request is gone. A blocked deletion reports the reason that blocks it instead." |
+| 4.5, rules | `storageClassName`: add "and a valid DNS subdomain name of at most 253 characters". `accessModes`: add "`ReadWriteOncePod` must be the only mode" |
 | 4.5, reason list | Add `InvalidSpec`, `ResizeRejected`, `PVCCreateRejected`, `PVCDeleteRejected`, `Deleting` |
 | 4.5, end | Add the [refusal rule](#text-for-section-45) |
 | 5.1 | Replace the end of the last sentence with: "namespace RBAC and the marker policy (section 10.2) must prevent unauthorized users from forging or modifying managed PVC metadata" |
 | 5.3 | Replace the last paragraph with: "The operator never adopts a claim on its own. An authorized person can reattach one by setting its `request-uid` to the UID of a same-name request that has not recorded a PVC; rule 1 then applies. See ADR 0002." |
+| 6.4, rules 3 and 4 | Replace rule 3, and "no explicit terminal failure" in rule 4, with the [recovery rule](#text-for-section-64) |
+| 6.4, reporting | Add the [reporting rule](#text-for-section-64) after "A terminal controller/node resize failure sets …" |
+| 7.2 | Add the [completion rule](#text-for-section-72) before "If the PVC exists but ownership cannot be proven", and change that to "If ownership cannot be proven for any other reason" |
 | 7.2 | Replace "set an event/log indicating `OwnershipMismatch`" with "report `Ready=False` and `Degraded=True`, reason `OwnershipMismatch`". Add the same for a refused deletion with `PVCDeleteRejected` |
 | 7.4, last item | Replace everything after the first sentence with the [freeze rule](#text-for-section-74) |
-| 8 | Add the [five rows](#rows-for-section-8) below |
+| 8 | Add the [seven rows](#rows-for-section-8) below. In "User decreases requested size", change "failed-resize" to "failed-expansion" |
 | 9.4 | Add the events `PVCCreateRejected`, `PVCDeleteRejected`, `ResizeRejected`, `OwnershipMismatch`, `DeletePolicyNotApplied` |
 | 10.2 | Add: "Install the marker policy, which lets only principals that may patch `storagerequests/status` change the `request-uid` annotation or the `managed` label, and the freeze policy, which refuses spec changes to a deleted `StorageRequest`" |
 | 11 | Add the [packaging rule](#text-for-section-11) |
@@ -240,6 +261,37 @@ Restore PVCs first, then `StorageRequest` objects.
 > The operator reports a refusal as a condition and retries every 30 seconds.
 > Every other error is transient and is retried with backoff. A refusal caused by
 > a terminating namespace is not reported.
+
+#### Text for section 6.4
+
+Rule 3:
+
+> **Requested size smaller than the PVC request:** permit this only as recovery from
+> a failed expansion. The PVC must report either an infeasible resize
+> (`ControllerResizeInfeasible` or `NodeResizeInfeasible` in
+> `status.allocatedResourceStatuses["storage"]`, or their older names ending in
+> `Failed`) or a resize error (condition `ControllerResizeError` or
+> `NodeResizeError`). A `ControllerResizeError` no longer counts once the node step
+> has started. The PVC must have an observed actual capacity, the new request must be
+> strictly greater than it, and the StorageClass must still allow expansion. Patch
+> only the PVC request to the lower target; this changes the pending target, not the
+> actual volume size.
+
+In rule 4, "no explicit terminal failure" becomes "no reported failure".
+
+Reporting:
+
+> A resize error that Kubernetes still retries keeps `Ready=False`, reason
+> `Resizing`. When the request has been resizing for 10 minutes and the PVC still
+> reports the error, also set `Degraded=True`, reason `ResizeFailed`. An error that
+> Kubernetes does not report on the PVC cannot be shown.
+
+#### Text for section 7.2
+
+> If `status.pvcUID` is set and the PVC with that name has a different UID, the
+> recorded PVC is gone. Send the Warning `OwnershipMismatch`, leave the other PVC
+> untouched, and complete finalization. Both objects must have been read from the API
+> server, not from a cache.
 
 #### Text for section 7.4
 
@@ -269,6 +321,8 @@ Restore PVCs first, then `StorageRequest` objects.
 | PVC deletion refused | `Ready=False`, `Degraded=True`, reason `PVCDeleteRejected`; keep the finalizer and retry every 30 s |
 | Request deleted with `Delete`, after a spec change the operator had not seen | Record `Retain`; Warning `DeletePolicyNotApplied`; leave the claim in place |
 | Spec fails defensive validation | `Ready=False`, `Degraded=True`, reason `InvalidSpec`; create and change nothing |
+| Resize error that Kubernetes still retries | `Ready=False`, reason `Resizing`; after 10 minutes also `Degraded=True`, reason `ResizeFailed`; allow a lower target above the actual capacity |
+| Request deleted with `Delete`, the recorded PVC is gone, and its name is reused | Warning `OwnershipMismatch`; leave the other PVC untouched; complete finalization |
 
 ### ADR 0002
 
@@ -338,7 +392,7 @@ kubectl annotate pvc app-data -n demo --overwrite "storage.base-domain.io/reques
   `CHANGELOG.md` and ADR 0001 alone; they describe the past.
 - `next-steps-plan.md`: add PR 1 as a step, and reduce step 20 to what ADR 0002 leaves.
 - `FILE-INDEX.md`: add ADR 0002.
-- `next-steps-plan.md`: add PR 7 as a step. In CI-7, say that `crds.yaml` comes from
+- `next-steps-plan.md`: add PRs 7 to 10 as steps. In CI-7, say that `crds.yaml` comes from
   `config/crd` and `operator.yaml` from `config/undeploy`, which already holds
   everything except the CRD, and that `make build-installer` writes these two files
   instead of `dist/install.yaml`. `AGENTS.md` (lines 256 to 267) then has to follow.
@@ -863,11 +917,281 @@ Repeat the refusal in the `install` shard of the E2E suite.
 **Done when:** a change after the deletion never deletes a claim, with and without
 the admission policy, including when the operator was down.
 
+## PR 8: recover from failed expansions
+
+**Branch:** `fix/recover-failed-expansion`
+
+**Today:** the operator treats only an *infeasible* expansion as failed. Kubernetes
+uses that for three driver errors. After any other error, the request shows
+`Resizing` and `Degraded=False` for as long as the driver keeps failing, and a lower
+size is refused with `ResizeRecoveryRejected`. Kubernetes itself accepts that size.
+
+**Fix.** Accept a lower size as soon as the claim reports a resize error, and report
+an error that lasts.
+
+### Which errors count
+
+| Driver's answer | What the claim shows | Lower size |
+|---|---|---|
+| `InvalidArgument`, `OutOfRange`, `NotFound` | Infeasible status and an error | Allowed today |
+| Any other clear failure, such as `Internal` or `FailedPrecondition` | An error; Kubernetes keeps retrying | **New: allowed.** The resizer uses it on its next attempt |
+| Unclear: `ResourceExhausted`, `Unavailable`, `DeadlineExceeded`, `Aborted`, `Canceled` | Only `Resizing`. The error is in the claim's Events | Still refused |
+
+The last row stays refused because a lower size would not help. The volume may still
+be growing, so the resizer repeats the *old* size until the driver gives a clear
+answer. A driver may return `ResourceExhausted` when its backend is full. Someone then has
+to free space first.
+
+This comes from the source of `external-resizer`, versions 1.14 to 2.3, and of the
+kubelet, version 1.37.
+
+### Why 10 minutes
+
+The resizer waits 1 second after the first failure and doubles that up to 5 minutes,
+so 10 minutes cover about ten attempts. A shorter time raises alerts for errors that
+fix themselves. The time is a constant, not a setting.
+
+It runs from the moment the request became `Ready=False`. The claim cannot tell,
+because every retry renews the time of its error.
+
+### Code
+
+**`internal/storage/resize.go`**, before `resizeConditionDetails` (line 101):
+
+```go
+// ResizeErrorReported reports whether the PVC carries an error for the expansion
+// step that is still open. Kubernetes keeps retrying after such an error. A
+// controller error stays on the claim until the whole expansion has finished, so
+// it is outdated once the node step has started.
+func ResizeErrorReported(pvc *corev1.PersistentVolumeClaim) bool {
+	allocated := pvc.Status.AllocatedResourceStatuses[corev1.ResourceStorage]
+	nodeStep := allocated == corev1.PersistentVolumeClaimNodeResizePending ||
+		allocated == corev1.PersistentVolumeClaimNodeResizeInProgress
+	for _, c := range pvc.Status.Conditions {
+		if c.Status != corev1.ConditionTrue {
+			continue
+		}
+		if c.Type == corev1.PersistentVolumeClaimNodeResizeError ||
+			(c.Type == corev1.PersistentVolumeClaimControllerResizeError && !nodeStep) {
+			return true
+		}
+	}
+	return false
+}
+```
+
+In `PlanResize`, change the third case (line 231) and its message:
+
+```go
+	case state != ResizeFailed && !ResizeErrorReported(pvc):
+		detail := "no resize work"
+		if evidence != "" {
+			detail = evidence
+		}
+		return reject(storagev1alpha1.ReasonResizeRecoveryRejected,
+			"The requested size %s lowers the pending resize target, which is allowed only after Kubernetes "+
+				"reports a resize error on the claim; it reports %s", requested.String(), detail)
+```
+
+**`internal/conditions/conditions.go`** (new import: `time`), before `Health` (line 33):
+
+```go
+// ResizeErrorGrace is how long an expansion may keep failing before Degraded
+// reports it. The resizer retries after 1 s and doubles the wait up to 5 min, so
+// this covers about ten attempts.
+const ResizeErrorGrace = 10 * time.Minute
+```
+
+In `AssessClaim`, before `h.Resize = resize` (line 137):
+
+```go
+	if resize == storage.ResizeInProgress && storage.ResizeErrorReported(pvc) &&
+		resizingFor(sr) >= ResizeErrorGrace {
+		h.DegradedReason = storagev1alpha1.ReasonResizeFailed
+		h.DegradedMessage = fmt.Sprintf(
+			"Expanding PersistentVolumeClaim %s keeps failing and is still retried: %s. "+
+				"To give up, lower the size to a value above the actual capacity %s",
+			pvc.Name, evidence, capacity.String())
+	}
+```
+
+After `AssessClaim`:
+
+```go
+// resizingFor returns how long the request has reported Ready=False while it
+// waits for a resize. The PVC cannot answer this: Kubernetes renews the time of
+// a resize error on every retry.
+func resizingFor(sr *storagev1alpha1.StorageRequest) time.Duration {
+	ready := meta.FindStatusCondition(sr.Status.Conditions, storagev1alpha1.ConditionReady)
+	if ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != storagev1alpha1.ReasonResizing {
+		return 0
+	}
+	return time.Since(ready.LastTransitionTime.Time)
+}
+```
+
+Three comments say that recovery needs a terminal failure: the ones on `PlanResize`,
+`ReasonResizeFailed`, and `ReasonResizeRecoveryRejected`. Update them.
+
+### Tests
+
+| Where | Spec | Checks |
+|---|---|---|
+| `resize_test.go` | Eight more rows in `TestPlanResize` | A controller or node error allows a lower size above the capacity, and nothing at or below it. The class must still allow expansion. No recovery for a cleared error, an outdated controller error, or an attempt without an error |
+| `conditions_test.go` | Lasting errors | `Degraded` after 11 minutes, not after 9. Never for a slow resize without an error, or while a claim waits for a Pod |
+| `storagerequest_controller_test.go` | Recovers from a resize error that Kubernetes keeps retrying | One Warning over three retries with different messages. The actual capacity is refused as a size, a higher one is applied, and the request becomes `Ready` |
+
+### Watch out for
+
+- **The volume still never shrinks.** The operator checks the actual capacity, the
+  patch fails if the claim changed in between, and Kubernetes checks again.
+- **A lower size after a node error does not undo the expansion.** The volume has
+  already grown at that point. The request becomes `Ready` with more capacity than
+  it asks for once the node step succeeds.
+- **The 10 minutes can start early.** If the request was already not `Ready` for
+  another reason, that time counts too. `Degraded` then appears sooner.
+- **An unclear error stays hidden** behind `Resizing`. The metric for resizing
+  requests in step 18 is the place to alert on that.
+
+**Docs:** `README.md` and `operational-safety.md` ("terminal failed-resize recovery"),
+`api.md` (`size`, `ResizeFailed`), the state diagram in `architecture.md`, `CHANGELOG.md`.
+
+**Done when:** a request whose expansion fails with `Internal` shows the error after
+about 10 minutes and works again after the size is lowered.
+
+## PR 9: refuse impossible specs
+
+**Branch:** `feat/refuse-impossible-specs`
+
+**Today:** the CRD accepts two kinds of spec that Kubernetes never accepts for a claim:
+a malformed `storageClassName`, and `ReadWriteOncePod` together with another mode.
+PR 4 makes the refusal visible. This PR stops the request at `kubectl apply`.
+
+### Code
+
+**`api/v1alpha1/storagerequest_types.go`**, two more markers on `StorageClassName` (line 181):
+
+```go
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+```
+
+One on `AccessModes` (line 191):
+
+```go
+	// +kubebuilder:validation:XValidation:rule="!self.exists(m, m == 'ReadWriteOncePod') || self.size() == 1",message="ReadWriteOncePod cannot be combined with other access modes"
+```
+
+**`api/v1alpha1/validation.go`** (new import: `k8s.io/apimachinery/pkg/util/validation`),
+before the check of `accessModes` (line 95):
+
+```go
+	if storage.StorageClassName != nil && *storage.StorageClassName != "" {
+		for _, msg := range validation.IsDNS1123Subdomain(*storage.StorageClassName) {
+			allErrs = append(allErrs, field.Invalid(fldPath.Child("storageClassName"), *storage.StorageClassName, msg))
+		}
+	}
+```
+
+Before the check of `volumeMode` (line 110):
+
+```go
+	if _, pod := seen[corev1.ReadWriteOncePod]; pod && len(seen) > 1 {
+		allErrs = append(allErrs, field.Forbidden(amPath, "ReadWriteOncePod cannot be combined with other access modes"))
+	}
+```
+
+Then run `make manifests generate` and commit the new CRD.
+
+### Requests that already exist
+
+Kubernetes accepts an update to an object that breaks a new rule, as long as the
+broken field itself does not change. This is on by default since 1.30. Such a request
+reports `InvalidSpec`, its other fields can be edited, and it can be deleted. No claim
+is affected, because Kubernetes never accepted one for such a spec.
+
+On 1.29, Kubernetes would refuse every update of such a request, including the removal
+of its finalizer, so it could not be deleted. Do not ship this PR while 1.29 is
+supported.
+
+### Tests
+
+| Where | Spec | Checks |
+|---|---|---|
+| `test/integration/api_test.go` | 18 class names and mode lists | The CRD, the Go check, and the validation of a real PVC agree on every one |
+| Integration, with its own API server | Existing requests survive the new CRD | Created under the old CRD, then: status is written, another field is edited, and the request is deleted |
+
+### Watch out for
+
+- **This is a breaking schema change**, and the CRD check in CI-2 exists to stop
+  those. Merge this PR first, or record the exception.
+- **A class that does not exist is still accepted.** It may be created later.
+
+**Docs:** `api.md`, `CHANGELOG.md`.
+
+**Done when:** `kubectl apply` refuses both kinds of spec and names the field.
+
+## PR 10: finish a blocked deletion
+
+**Branch:** `fix/finish-blocked-deletion`
+
+**Today:** if the recorded claim is gone and another claim has its name, a request with
+`onDelete: Delete` waits forever. Nothing is left to delete, but the finalizer stays
+until someone removes it by hand. This happens when a claim is recreated or restored
+from a backup.
+
+**Fix.** A name holds one claim at a time, and Kubernetes never reuses a UID. If the
+claim with that name has another UID than the recorded one, the recorded claim is gone.
+
+### Code
+
+**`internal/controller/finalize.go`**, in `finalizeDelete`, before `if !proven` (line 173):
+
+```go
+	if recorded := sr.Status.PVCUID; recorded != "" && recorded != pvc.UID {
+		// Both objects were just read live. A name holds one claim at a time and a
+		// UID is never reused, so the recorded claim is gone and Delete is
+		// complete. The claim that has the name now is not ours to touch.
+		log.Info("Recorded PersistentVolumeClaim was already gone; left the claim that reuses its name untouched",
+			"recordedUID", recorded, "pvcUID", pvc.UID)
+		r.finalizeEvent(sr, corev1.EventTypeWarning, storagev1alpha1.ReasonOwnershipMismatch, mismatch)
+		return r.removeFinalizer(ctx, sr)
+	}
+```
+
+In the order of steps in PR 5, this comes before step 4.
+
+### Tests
+
+In `storagerequest_controller_test.go`, context "finalization / Delete":
+
+| Spec | Checks |
+|---|---|
+| Finishes when the recorded claim is gone and its name was reused | With an unrelated claim, and with one that carries this request's UID as a restored backup does. The request is gone, the claim is unchanged, and there is one Warning |
+| Stays blocked while the recorded claim exists but is not provably ours | Same UID, changed annotation: finalizer and claim stay |
+| Stays blocked when no claim was ever recorded | The finalizer stays |
+
+One existing spec changes, "never deletes a same-name replacement with a different
+UID". It still checks that the claim is untouched, but now expects the request to be gone.
+
+### Watch out for
+
+- **Read both objects from the API server,** as `finalize` does today. A cache could
+  still show an older claim, and the operator would give up its own claim.
+- **A request that never recorded a claim stays blocked.** Finishing would be safe for
+  the data here too, but it is not decided. An administrator has to remove the
+  finalizer or the other claim.
+- **A restored claim keeps its markers.** It carries the UID of a request that no
+  longer exists. ADR 0002 covers how to reattach it.
+
+**Docs:** the "Delete" part of `operational-safety.md`, `CHANGELOG.md`.
+
+**Done when:** no request waits for a claim that no longer exists.
+
 ## For every PR
 
 1. Branch from a fresh `main`. Commit with `-s` and without a `Co-Authored-By` line.
-2. Run `make manifests generate`. It must change nothing, because no PR touches
-   the schema or permissions.
+2. Run `make manifests generate`. It must change nothing, except the CRD in PR 9.
 3. Run `make lint-fix` and `make test`. On a newer local Go, prefix lint with
    `GOTOOLCHAIN=go1.26.0`.
 4. Remove the fix and check that a new test fails.
@@ -881,12 +1205,14 @@ the admission policy, including when the operator was down.
 | `Makefile` | PR 6 (`run`) | CI-2 and CI-3 (`test`, `test-e2e`) |
 | `design.md`, sections 10 and 19 | PR 3 | The marker policy |
 | `config/policy/kustomization.yaml`, `config/default/kustomization.yaml` | PR 7 | The marker policy |
+| The CRD | PR 9 | CI-2 (`crdify`) |
 
 **Rollback.** Reverting any PR is safe. For active requests, an older operator
 rewrites the conditions on its next reconcile. For requests being deleted it leaves
 the last condition in place, which changes nothing about the deletion. PRs 5
 and 7 keep the meaning of `finalizationPolicy`, so either version can finish a
-deletion that the other one started.
+deletion that the other one started. After reverting PR 8, a size that was already
+lowered stays lowered.
 
 ## Evidence
 
@@ -933,8 +1259,23 @@ on top of PRs 1, 4, 5, and 6:
 | Kustomize with both admission policies | Names and references get the same prefix |
 | `config/undeploy` and `config/crd` as two files | The first holds no CRD, the second nothing else |
 
+**PRs 8, 9, and 10**, tested on 2026-12-24 by the architecture review, each alone on
+plain `main` and all together on top of PRs 1, 4, 5, 6, and 7:
+
+| Check | Result |
+|---|---|
+| Unit, integration, and controller suites | Pass in both setups, with the one changed spec in PR 10 |
+| Ten rules removed one at a time | A new test failed each time |
+| Requests that already exist, under the stricter CRD | Status, edits, and deletion work |
+| Lint | 0 issues |
+| `make manifests generate` | Only the CRD changes, in PR 9 |
+
 **Not tested**
 
+- PR 8 with a real storage driver. The tests write the claim's status themselves, the
+  way the resizer's source does. Step 10 should add a driver that returns `Internal`.
+- PR 9 on Kubernetes 1.30 to 1.36. That updates of existing requests are accepted there
+  comes from the Kubernetes documentation.
 - Anything on a real cluster with a CSI driver. The E2E scenarios for these
   changes are E10 and E11 in step 11.
 - Kubernetes versions other than 1.37.

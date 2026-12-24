@@ -49,7 +49,7 @@ lets someone who may only patch a PVC have it deleted.
 
 Steps 4 to 8 are worked out, with code and tests, in
 [`phase-1-design.md`](phase-1-design.md), which is waiting for approval. It also adds
-two fixes that are not in this table.
+five changes that are not in this table.
 
 | Step | Change | Done when |
 |---|---|---|
