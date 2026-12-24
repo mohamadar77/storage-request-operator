@@ -1,6 +1,7 @@
 # CI and release architecture
 
-- **Status:** Proposed (2026-12-23). Nothing described here is built yet
+- **Status:** Merged design (2026-12-23), tried out on Kind clusters, not built yet
+- **How to build it:** [`ci-handoff.md`](ci-handoff.md)
 - **Reviewed at:** `4ba8152` (`main`)
 - **Contract:** [`design.md`](design.md) v1.1 stays authoritative. This page decides how we prove it
 - **Work items:** the CI track in [`next-steps-plan.md`](next-steps-plan.md#ci-track)
@@ -135,7 +136,11 @@ every API request, so after each shard a small Go program reads the log and fail
 | The operator wrote to a PVC that did not carry the request's UID | AC-3 |
 | A PVC resize was sent with a target at or below the actual capacity | AC-7 |
 | A PVC delete had no UID precondition, or its request was set to `Retain` | AC-10, AC-11 |
-| The operator touched PVs, Pods, Nodes, or Secrets, or was denied by RBAC | AC-14 |
+| The operator touched PVs, Pods, Nodes, or Secrets, or was always denied something by RBAC | AC-14 |
+
+A single refusal is not a failure: right after an install or an API server
+restart, valid calls are refused for a moment. Only a call that is never allowed
+shows a missing permission.
 
 This matters most in the `disruption` shard, where it checks every step taken
 during a crash and not only where things ended up.
@@ -218,15 +223,13 @@ These cannot be changed by a PR. All were checked on 2026-12-23.
 | Require actions pinned to a SHA | Off | On |
 | `release` environment and `v*` tag rule | None | Owner approval; only the owner may create release tags |
 
-## Not verified yet
+## Verified, and still open
 
-Docker and Kind were not available for this review. These come from reading
-source code and documentation, and CI-3 must confirm them first:
+The parts that rested on reading source code have since been run on Kind 1.35,
+1.36, and 1.37: failed-resize injection and recovery, the audit-log checks, and
+the CSI driver on arm64 (1.37 only). A trial with two shards took 6.6 minutes.
+[`ci-handoff.md`](ci-handoff.md#evidence) has the results.
 
-- the failed-resize injection and the audit-log checks on a real cluster;
-- the four-shard split meeting the 15-minute target;
-- the CSI driver on arm64.
-
-Confirmed by running them: the existing suites pass with `-race`; `crdify`
-rejects a removed enum value; Ginkgo reports skipped and filtered specs
-differently; and the `govulncheck` counts.
+Still open until the work that creates them: signing on GitHub Container Registry
+(first alpha release), Kubernetes 1.38 in Kind (no image yet), and rollback (needs
+two releases).
