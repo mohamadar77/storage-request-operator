@@ -1,6 +1,6 @@
 # Phase 1: detailed plan and low-level design
 
-- **Status:** All [nine decisions](#decisions) approved on 2026-12-24, for the design only. Do not implement them until the owner says so
+- **Status:** All [ten decisions](#decisions) approved on 2026-12-24, for the design only. Do not implement them until the owner says so
 - **Covers:** steps 4 to 8 of the [next-step plan](next-steps-plan.md), the rest of phase 1, and five decisions from the architecture review of `a9be88a`
 - **Contract:** [`design.md`](design.md) v1.1 stays authoritative until PR 3 below is approved
 - **Baseline:** `main` at `a9be88a`. Line numbers refer to that commit
@@ -54,7 +54,7 @@ permissions.
 
 ## Decisions
 
-All nine belong to PR 3. PRs 1, 2, and 6 can start without them.
+All ten belong to PR 3. PRs 1, 2, and 6 can start without them.
 
 | # | Decision | Result | Without it |
 |---|---|---|---|
@@ -67,6 +67,7 @@ All nine belong to PR 3. PRs 1, 2, and 6 can start without them.
 | 7 | Allow a lower size after any expansion error that Kubernetes reports on the claim, never at or below the actual capacity, and show a lasting error as `Degraded` ([PR 8](#pr-8-recover-from-failed-expansions)) | **Approved 2026-12-24.** An error counts as lasting after [10 minutes](#why-10-minutes) | A user whose expansion keeps failing sees only `Resizing` and cannot go back |
 | 8 | Refuse malformed class names, and `ReadWriteOncePod` together with another mode, in the CRD ([PR 9](#pr-9-refuse-impossible-specs)) | **Approved 2026-12-24** | Such a request is accepted, and its claim is refused forever |
 | 9 | Finish a `Delete` once the recorded claim is provably gone, and leave a new claim with that name alone ([PR 10](#pr-10-finish-a-blocked-deletion)) | **Approved 2026-12-24.** A request that never recorded a claim [stays blocked](#watch-out-for-6) | Such a request stays until someone removes its finalizer by hand |
+| 10 | Support Kubernetes 1.35 to 1.38 instead of 1.29+ (design item D-7) | **Approved 2026-12-24.** Clusters on 1.34 or older are not supported | The policies in decisions 3 and 5, and all of decision 8, do not work on 1.29 |
 
 Decision 3 only approves the policy. The policy itself ships in the CI track,
 which already has a tested version (`config/policy/pvc-markers.yaml` on the branch
@@ -75,9 +76,10 @@ which already has a tested version (`config/policy/pvc-markers.yaml` on the bran
 Decision 6 is the same: the files ship with the release workflow (CI-7), which
 already plans `crds.yaml` and `operator.yaml`. PR 3 only writes the rule down.
 
-Both admission policies need Kubernetes 1.30 or later, so the 1.29 baseline has to
-go up. How far is design item D-7, which is still open. Decision 8 needs 1.30 too, for
-[requests that already exist](#requests-that-already-exist).
+Decision 10 settles the version range. Both admission policies need Kubernetes 1.30 or
+later, and so does decision 8, for
+[requests that already exist](#requests-that-already-exist). Lowering a failed resize
+is on by default only since 1.32.
 
 ## Status after phase 1
 
@@ -250,8 +252,8 @@ Restore PVCs first, then `StorageRequest` objects.
 | 10.2 | Add: "Install the marker policy, which lets only principals that may patch `storagerequests/status` change the `request-uid` annotation or the `managed` label, and the freeze policy, which refuses spec changes to a deleted `StorageRequest`" |
 | 11 | Add the [packaging rule](#text-for-section-11) |
 | 17, "Can users change `onDelete`?" | Add: "The operator applies `Delete` only when it can tell that this was the value at deletion time (section 7.4)" |
-| 17, platform baseline | Change "1.29+" to at least "1.30+", which the admission policies need. D-7 decides the final range |
-| 19 | Remove D-4. Keep D-1 with "Decided: yes. Open until the policy ships", and D-3 with "Decided: two files. Open until CI-7 ships them" |
+| Header, 4.5, and 17 | Change every "1.29+" to "1.35 to 1.38". An OpenShift release needs a bundled Kubernetes in that range |
+| 19 | Remove D-4. Keep D-1 with "Decided: yes. Open until the policy ships", D-3 with "Decided: two files. Open until CI-7 ships them", and D-7 with "Decided: 1.35 to 1.38. Open until CI tests every version" |
 
 #### Text for section 4.5
 
@@ -390,6 +392,8 @@ kubectl annotate pvc app-data -n demo --overwrite "storage.base-domain.io/reques
   the comments at `storagerequest_types.go:29` and `storagerequest_controller.go:73`. Leave
   `CHANGELOG.md` and ADR 0001 alone; they describe the past.
 - `next-steps-plan.md`: add PR 1 as a step, and reduce step 20 to what ADR 0002 leaves.
+- Change "1.29+" to "1.35 to 1.38" in `README.md`, `docs/api.md`, `docs/development.md`,
+  and `docs/release-checklist.md`. `docs/implementation-plan.md` describes the past.
 - `FILE-INDEX.md`: add ADR 0002.
 - `next-steps-plan.md`: add PRs 7 to 10 as steps. In CI-7, say that `crds.yaml` comes from
   `config/crd` and `operator.yaml` from `config/undeploy`, which already holds
@@ -1110,8 +1114,8 @@ reports `InvalidSpec`, its other fields can be edited, and it can be deleted. No
 is affected, because Kubernetes never accepted one for such a spec.
 
 On 1.29, Kubernetes would refuse every update of such a request, including the removal
-of its finalizer, so it could not be deleted. Do not ship this PR while 1.29 is
-supported.
+of its finalizer, so it could not be deleted. Decision 10 drops 1.29, so PR 3 has to
+merge first.
 
 ### Tests
 
@@ -1269,15 +1273,21 @@ plain `main` and all together on top of PRs 1, 4, 5, 6, and 7:
 | Lint | 0 issues |
 | `make manifests generate` | Only the CRD changes, in PR 9 |
 
+**All code together on every supported version**, tested on 2026-12-24 with envtest:
+
+| Check | 1.35 | 1.36 | 1.37 | 1.38 |
+|---|---|---|---|---|
+| Controller and integration suites | Pass | Pass | Pass | Pass |
+| PR 7: the eight cases and the admission policy | Pass | Pass | Pass | Pass |
+| PR 9: requests that already exist | Pass | Pass | Pass | Pass |
+
 **Not tested**
 
 - PR 8 with a real storage driver. The tests write the claim's status themselves, the
   way the resizer's source does. Step 10 should add a driver that returns `Internal`.
-- PR 9 on Kubernetes 1.30 to 1.36. That updates of existing requests are accepted there
-  comes from the Kubernetes documentation.
 - Anything on a real cluster with a CSI driver. The E2E scenarios for these
   changes are E10 and E11 in step 11.
-- Kubernetes versions other than 1.37.
+- The counts of refused calls above, on versions other than 1.37.
 - The freeze policy, and removing only `operator.yaml`, on a real cluster. The E2E
   spec for `make undeploy` deletes the same set of objects and passes.
 - The recovery steps in PR 2 as one sequence. Each step was tested on its own.

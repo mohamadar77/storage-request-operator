@@ -128,6 +128,8 @@ add a reason column to `kubectl get`; aggregate tenant roles into `edit` and
 
 ## Decisions needed
 
+The Kubernetes range, 1.35–1.38, was approved on 2026-12-24.
+
 | Decision | Before | Recommendation |
 |---|---|---|
 | Support reattaching retained claims? | Step 5 | **Approved 2026-12-24:** yes, by hand only, and required for `v0.1.0` |
