@@ -4,7 +4,7 @@
 
 ## Design alignment
 
-- [ ] This change follows `docs/design.md` v1.1.
+- [ ] This change follows `docs/design.md` v1.2.
 - [ ] Any change to the implementation contract is documented and reviewed first.
 - [ ] API/CRD/RBAC generated artifacts are included when applicable.
 

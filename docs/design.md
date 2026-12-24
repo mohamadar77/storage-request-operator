@@ -1,17 +1,17 @@
 # Design Document: Kubernetes StorageRequest Operator
 
 **Status:** Approved for implementation (v1alpha1)  
-**Document version:** 1.1  
+**Document version:** 1.2  
 **API group/version:** `storage.base-domain.io/v1alpha1`  
 **Implementation language/framework:** Go, Kubebuilder, controller-runtime  
-**Target platforms:** Kubernetes 1.29+; OpenShift releases whose bundled Kubernetes API is 1.29+ and are included in the project test matrix  
-**Last updated:** 2026-11-09
+**Target platforms:** Kubernetes 1.35 to 1.38; OpenShift releases whose bundled Kubernetes API is 1.35 to 1.38 and are included in the project test matrix  
+**Last updated:** 2026-12-24
 
 > **API group:** the API group is `storage.base-domain.io`, using a domain controlled by the project. Changing the API group after consumers create resources is a breaking migration, so this group is fixed for v1alpha1 and must not be repurposed.
 
 > **Review disposition:** The design is approved to start implementation against this v1alpha1 contract. This is not a production deployment certification. A production release still requires the API-domain decision, an explicit Kubernetes/OpenShift support matrix, deployment/RBAC review, and passing CSI-backed end-to-end tests for every supported storage backend.
 
-> **Compatibility baseline:** Kubernetes 1.29+ is the minimum design baseline. This provides stable `ReadWriteOncePod` semantics and supports the Kubernetes CEL quantity library used by the CRD validation. An OpenShift release is supported only after the same behavior is verified against its bundled Kubernetes version and CSI stack. Driver capability remains authoritative for access modes and expansion.
+> **Compatibility baseline:** Kubernetes 1.35 to 1.38 is the supported range. It provides stable `ReadWriteOncePod` semantics and supports the Kubernetes CEL quantity library used by the CRD validation. An OpenShift release is supported only after the same behavior is verified against its bundled Kubernetes version and CSI stack. An OpenShift release needs a bundled Kubernetes in that range. Driver capability remains authoritative for access modes and expansion.
 
 ## 1. Executive summary
 
@@ -46,7 +46,7 @@ The operator **does not provision storage itself**. Kubernetes' persistent-volum
 1. Provide a clear declarative API for requesting persistent storage.
 2. Create one PVC from each valid request and let the platform provision it.
 3. Report whether the claim is pending, bound, resizing, or degraded.
-4. Permit safe capacity growth when the StorageClass supports expansion, and support recovery from a terminally failed expansion without shrinking the actual volume.
+4. Permit safe capacity growth when the StorageClass supports expansion, and support recovery from a failed expansion without shrinking the actual volume.
 5. Prevent accidental adoption, mutation, recreation, or deletion of an unrelated or previously managed PVC.
 6. Make deletion behavior explicit and safe by default.
 7. Remain idempotent and recover correctly after restarts, retries, leader changes, or temporary API failures.
@@ -156,7 +156,7 @@ The operator adds the UID annotation at creation time. The value shown above is 
 
 | Field | Type | Required | Default | Mutability / behavior |
 |---|---|---:|---|---|
-| `spec.storage.size` | Kubernetes quantity | Yes | None | Must be a valid positive quantity. May increase. A reduction is rejected except when lowering a terminally failed, unfulfilled expansion target to a value still greater than the PVC's observed capacity; this does not shrink the volume. |
+| `spec.storage.size` | Kubernetes quantity | Yes | None | Must be a valid positive quantity. May increase. A reduction is rejected except when lowering a failed, unfulfilled expansion target (section 6.4, rule 3) to a value still greater than the PVC's observed capacity; this does not shrink the volume. |
 | `spec.storage.storageClassName` | string | No | Omitted | If omitted, omit the PVC field and allow Kubernetes defaulting. If supplied, it must match the existing PVC class after creation; no migration is performed. Empty string is rejected, so explicitly requesting a classless PVC is not supported in v1. |
 | `spec.storage.accessModes` | list of access modes | No | `[ReadWriteOnce]` | Immutable after PVC creation. The selected driver/backend must support the requested mode. |
 | `spec.storage.volumeMode` | `Filesystem` or `Block` | No | `Filesystem` | Immutable after PVC creation. |
@@ -198,7 +198,7 @@ Recommended fields:
 - `observedGeneration`: spec generation last processed by the controller.
 - `pvcName`: name of the managed PVC; included for convenient tooling even though it equals the custom resource name.
 - `pvcUID`: UID of the exact PVC object incarnation first verified as belonging to this request. Once set, it is not cleared during the request's lifetime and is used to detect deletion/recreation or same-name replacement.
-- `finalizationPolicy`: the `onDelete` value captured on the first finalization reconcile. It is immutable once set and is how the deletion-time policy is frozen (see section 7.4): because CRD CEL cannot read `metadata.deletionTimestamp`, the freeze is carried by this status field rather than a transition rule on `onDelete`.
+- `finalizationPolicy`: the policy decided from `onDelete` on the first finalization reconcile. It is immutable once set and is how the deletion-time policy is frozen (see section 7.4): because CRD CEL cannot read `metadata.deletionTimestamp`, the freeze is carried by this status field rather than a transition rule on `onDelete`.
 - `pvcPhase`: current PVC phase (`Pending`, `Bound`, or `Lost`) when a PVC exists. Omit it when the PVC is absent; absence is represented by a condition, not a fabricated PVC phase.
 - `volumeName`: bound PV name, when assigned.
 - `capacity`: actual capacity currently reported by the PVC status, when available; this is not the requested size.
@@ -206,15 +206,17 @@ Recommended fields:
 
 `Ready=True` means the claim is `Bound`, its reported actual capacity is at least the requested size, and Kubernetes reports no resize operation still pending/in progress. Evaluate PVC resize conditions and `status.allocatedResourceStatuses["storage"]` where that field is served. `Ready=False` while provisioning, while resize is pending/in progress, or when actual capacity is below the requested size. Terminal resize failure is surfaced through `Degraded=True` with reason `ResizeFailed`. A `Lost` claim has `Ready=False`, reason `VolumeLost`. A missing previously-created claim has `Ready=False`, reason `PVCMissing`.
 
+`Ready=False`, reason `Deleting`, from the first reconcile that sees the deletion until the request is gone. A blocked deletion reports the reason that blocks it instead.
+
 A request that asks for a smaller size than an already provisioned PVC may remain usable: `Ready` can stay `True` when actual capacity still satisfies the request, while `Degraded=True` explains that PVC shrink is unsupported and the existing claim was left unchanged.
 
 ### 4.5 API validation rules
 
 Enforce validation in the CRD schema and retain defensive validation in Go before making any PVC change:
 
-- `spec.storage.size` is required and must be a valid, positive Kubernetes quantity. On the Kubernetes 1.29+ baseline, use the CEL quantity library in the CRD and repeat the check with `resource.Quantity.Sign` in Go. Use `resource.Quantity.Cmp` for comparisons of validated sizes; never use strings or floating-point arithmetic for comparisons. The implemented rule is `type(self) == int ? self > 0 : (self.size() <= 64 && !self.matches('[eE][+-]?[0-9]{3,}') && isQuantity(self) && quantity(self).compareTo(quantity('0')) > 0)`. Three points are deliberate deviations from the earlier example `quantity(self).sign() > 0`: (1) `sign` is registered as a global function in the API server's CEL library, so the method form fails to compile at CRD creation, and `compareTo(quantity('0'))` is used instead; (2) the length and exponent guards come first because quantity parsing and comparison are superlinear in the decimal exponent, so an unguarded rule lets a value such as `1e2147483647` exhaust API server CPU and memory; (3) the field is int-or-string, so integers are handled in their own branch. The Go validation mirrors the bound with a constant-time magnitude check before any `Cmp`.
-- `storageClassName`, when present, must be non-empty. Omission means “use the cluster's defaulting behavior,” not “request no StorageClass.”
-- `accessModes` must contain at least one supported Kubernetes access mode and must not contain duplicates (`minItems: 1`, enum values, and `x-kubernetes-list-type: set`; CRD schemas forbid `uniqueItems: true`).
+- `spec.storage.size` is required and must be a valid, positive Kubernetes quantity. On the supported Kubernetes versions, use the CEL quantity library in the CRD and repeat the check with `resource.Quantity.Sign` in Go. Use `resource.Quantity.Cmp` for comparisons of validated sizes; never use strings or floating-point arithmetic for comparisons. The implemented rule is `type(self) == int ? self > 0 : (self.size() <= 64 && !self.matches('[eE][+-]?[0-9]{3,}') && isQuantity(self) && quantity(self).compareTo(quantity('0')) > 0)`. Three points are deliberate deviations from the earlier example `quantity(self).sign() > 0`: (1) `sign` is registered as a global function in the API server's CEL library, so the method form fails to compile at CRD creation, and `compareTo(quantity('0'))` is used instead; (2) the length and exponent guards come first because quantity parsing and comparison are superlinear in the decimal exponent, so an unguarded rule lets a value such as `1e2147483647` exhaust API server CPU and memory; (3) the field is int-or-string, so integers are handled in their own branch. The Go validation mirrors the bound with a constant-time magnitude check before any `Cmp`.
+- `storageClassName`, when present, must be non-empty and a valid DNS subdomain name of at most 253 characters. Omission means “use the cluster's defaulting behavior,” not “request no StorageClass.”
+- `accessModes` must contain at least one supported Kubernetes access mode and must not contain duplicates (`minItems: 1`, enum values, and `x-kubernetes-list-type: set`; CRD schemas forbid `uniqueItems: true`). `ReadWriteOncePod` must be the only mode.
 - `volumeMode` is limited to `Filesystem` or `Block`; default it to `Filesystem`.
 - `status.pvcUID` is immutable once set (section 4.4). A root-level CEL transition rule rejects changing it, clearing it, or removing the whole status.
 - `onDelete` is limited to `Retain` or `Delete`; default it to `Retain`.
@@ -240,8 +242,15 @@ Use stable, machine-readable condition reasons. Suggested reasons include:
 - `PVCMissing`
 - `PVCDeleting`
 - `ResizeFailed`
+- `InvalidSpec`
+- `ResizeRejected`
+- `PVCCreateRejected`
+- `PVCDeleteRejected`
+- `Deleting`
 
 Do not use status as a second source of truth. The PVC remains authoritative for claim phase and capacity; the custom resource status is a user-friendly summary.
+
+A request to the API server counts as **refused** when it returns 400, 403, 413, or 422. Repeating it helps only after someone changes a quota, policy, or role. The operator reports a refusal as a condition and retries every 30 seconds. Every other error is transient and is retried with backoff. A refusal caused by a terminating namespace is not reported.
 
 ## 5. Resource identity and ownership
 
@@ -253,7 +262,7 @@ The PVC must carry:
 - Label `storage.base-domain.io/managed=true`.
 - Annotation `storage.base-domain.io/request-uid=<StorageRequest UID>`.
 
-The request UID annotation is the request-to-PVC identity marker. Names alone are not sufficient because a `StorageRequest` can be deleted and recreated with the same name but a different UID. The controller also records the PVC object's own UID in `StorageRequest.status.pvcUID`; this detects a same-name PVC replacement after the original claim has been observed. These markers protect against accidental collisions and stale reconciliation, but they are not a cryptographic authorization boundary: namespace RBAC must prevent unauthorized users from forging or modifying managed PVC metadata.
+The request UID annotation is the request-to-PVC identity marker. Names alone are not sufficient because a `StorageRequest` can be deleted and recreated with the same name but a different UID. The controller also records the PVC object's own UID in `StorageRequest.status.pvcUID`; this detects a same-name PVC replacement after the original claim has been observed. These markers protect against accidental collisions and stale reconciliation, but they are not a cryptographic authorization boundary: namespace RBAC and the marker policy (section 10.2) must prevent unauthorized users from forging or modifying managed PVC metadata.
 
 ### 5.2 No owner reference
 
@@ -271,7 +280,7 @@ When a PVC with the expected name already exists:
 4. If the request UID annotation and recorded PVC UID both match, the PVC is the exact managed claim and may be reconciled. Operator-owned labels may be repaired only after both identity checks pass.
 5. On any mismatch, set `Degraded=True`, reason `PVCNameConflict` or `OwnershipMismatch`, and emit a warning event.
 
-There is no automatic adoption feature in v1. Adoption of existing claims would need a separate, explicit design and authorization model.
+The operator never adopts a claim on its own. An authorized person can reattach one by setting its `request-uid` to the UID of a same-name request that has not recorded a PVC; rule 1 then applies. See [ADR 0002](adr/0002-reattach-retained-claims.md).
 
 ## 6. Reconciliation design
 
@@ -331,19 +340,21 @@ A future storage migration feature should use a separate resource or explicit mi
 
 ### 6.4 Capacity expansion and failed-resize recovery
 
-The operator never shrinks the actual volume. Normal capacity updates are grow-only. Kubernetes also supports recovery from a terminally failed expansion by lowering the *unfulfilled requested target*, provided the new request remains greater than the PVC's actual reported capacity. The operator must support this narrow recovery path rather than permanently locking the claim at an impossible target.
+The operator never shrinks the actual volume. Normal capacity updates are grow-only. Kubernetes also supports recovery from a failed expansion by lowering the *unfulfilled requested target*, provided the new request remains greater than the PVC's actual reported capacity. The operator must support this narrow recovery path rather than permanently locking the claim at a target it cannot reach.
 
 For a bound PVC, compare quantities with `resource.Quantity.Cmp` and apply these rules:
 
 1. **Requested size greater than the PVC request:** resolve the PVC's actual `storageClassName` and read that StorageClass. Require `allowVolumeExpansion: true`. If the class is missing, absent, or disallows expansion, do not patch the PVC; report `StorageClassNotFound` or `ExpansionNotSupported`. Otherwise patch only `PVC.spec.resources.requests.storage` to the larger quantity.
 2. **Requested size equal to the PVC request:** no resize patch is needed; observe status and resize progress.
-3. **Requested size smaller than the PVC request:** permit this only as failed-expansion recovery when PVC status explicitly reports a terminal storage resize failure (`ControllerResizeFailed` or `NodeResizeFailed` in `status.allocatedResourceStatuses["storage"]`), the PVC has an observed actual capacity, and the new request is strictly greater than that actual capacity. The StorageClass must still allow expansion. Patch only the PVC request to the lower target; this changes the pending target, not the actual volume size.
-4. For every other decrease (including an unbound claim, a resize still in progress, missing actual capacity, a target equal to/below actual capacity, or no explicit terminal failure), do not patch the PVC. Set `Degraded=True`, reason `ShrinkNotSupported` or `ResizeRecoveryRejected`. Never reduce the request below observed actual capacity.
+3. **Requested size smaller than the PVC request:** permit this only as recovery from a failed expansion. The PVC must report either an infeasible resize (`ControllerResizeInfeasible` or `NodeResizeInfeasible` in `status.allocatedResourceStatuses["storage"]`, or their older names ending in `Failed`) or a resize error (condition `ControllerResizeError` or `NodeResizeError`). A `ControllerResizeError` no longer counts once the node step has started. The PVC must have an observed actual capacity, the new request must be strictly greater than it, and the StorageClass must still allow expansion. Patch only the PVC request to the lower target; this changes the pending target, not the actual volume size.
+4. For every other decrease (including an unbound claim, a resize still in progress, missing actual capacity, a target equal to/below actual capacity, or no reported failure), do not patch the PVC. Set `Degraded=True`, reason `ShrinkNotSupported` or `ResizeRecoveryRejected`. Never reduce the request below observed actual capacity.
 5. Do not patch PV capacity or PVC status. The Kubernetes storage control plane and CSI driver own those fields.
 
-For an unbound PVC, a larger requested size is deferred rather than applied immediately: Kubernetes forbids changing `spec.resources.requests` on an unbound PVC (it reports that the spec is immutable except for `resources.requests` and `volumeAttributesClassName` on a *bound* claim), and the operator must never delete and recreate the claim to force the larger size. The operator therefore records the intent, leaves the claim untouched, and applies the increase on the first reconcile after the claim binds — at which point the bound-claim rules above apply, including the `allowVolumeExpansion` check. A decrease remains rejected in v1; the recovery exception applies only to a bound PVC with a terminally failed expansion and a known actual capacity.
+For an unbound PVC, a larger requested size is deferred rather than applied immediately: Kubernetes forbids changing `spec.resources.requests` on an unbound PVC (it reports that the spec is immutable except for `resources.requests` and `volumeAttributesClassName` on a *bound* claim), and the operator must never delete and recreate the claim to force the larger size. The operator therefore records the intent, leaves the claim untouched, and applies the increase on the first reconcile after the claim binds — at which point the bound-claim rules above apply, including the `allowVolumeExpansion` check. A decrease remains rejected in v1; the recovery exception applies only to a bound PVC with a failed expansion, as rule 3 defines it, and a known actual capacity.
 
 After submitting an expansion, report `Ready=False`, reason `Resizing`, until the PVC remains `Bound`, `status.capacity.storage` is at least the requested size, and no resize operation remains pending/in progress. Inspect PVC conditions and `status.allocatedResourceStatuses["storage"]` where served. A terminal controller/node resize failure sets `Degraded=True`, reason `ResizeFailed`, with the PVC's actionable details surfaced in the message/event. Do not continuously re-patch the same failed target; wait for a spec change or an explicit recovery target.
+
+A resize error that Kubernetes still retries keeps `Ready=False`, reason `Resizing`. When the request has been resizing for 10 minutes and the PVC still reports the error, also set `Degraded=True`, reason `ResizeFailed`. An error that Kubernetes does not report on the PVC cannot be shown.
 
 Kubernetes permits volume expansion only when the StorageClass sets `allowVolumeExpansion: true` and the provisioner/driver supports it. It does not shrink the actual volume. A lower retry target must remain above the actual PVC capacity. See [Persistent Volumes: expansion and recovery](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#expanding-persistent-volume-claims).
 
@@ -396,7 +407,9 @@ When the custom resource is deleted:
 
 If the PVC is still in use, Kubernetes PVC protection may delay its deletion. The operator must wait rather than bypassing protection or deleting consuming Pods. Workloads must be stopped or detached through their own lifecycle before the claim can disappear.
 
-If the PVC exists but ownership cannot be proven, set an event/log indicating `OwnershipMismatch` and keep the `StorageRequest` finalizer rather than risk deleting another user's data. This intentionally favors data safety over automatic deletion. The operator must expose enough information for an administrator to resolve the conflict. If the PVC already has a deletion timestamp and both identity checks match, continue waiting for `NotFound`; do not remove or bypass Kubernetes protection finalizers.
+If `status.pvcUID` is set and the PVC with that name has a different UID, the recorded PVC is gone. Send the Warning `OwnershipMismatch`, leave the other PVC untouched, and complete finalization. Both objects must have been read from the API server, not from a cache.
+
+If ownership cannot be proven for any other reason, report `Ready=False` and `Degraded=True`, reason `OwnershipMismatch`, and keep the `StorageRequest` finalizer rather than risk deleting another user's data. This intentionally favors data safety over automatic deletion. The operator must expose enough information for an administrator to resolve the conflict. If Kubernetes refuses the deletion, report `Ready=False` and `Degraded=True`, reason `PVCDeleteRejected`, keep the finalizer, and retry. If the PVC already has a deletion timestamp and both identity checks match, continue waiting for `NotFound`; do not remove or bypass Kubernetes protection finalizers.
 
 ### 7.3 Important distinction: deleting a PVC is not the same as retaining backend data
 
@@ -417,7 +430,7 @@ Never describe `onDelete: Delete` as a guaranteed backend deletion or `onDelete:
 - Never remove another controller's finalizers.
 - Do not provide a normal-operation "force cleanup" switch.
 - Document manual finalizer removal only as an administrator recovery procedure after the PVC/data implications have been understood and handled.
-- `onDelete` is mutable only while the request is active. Once deletionTimestamp is set, the deletion-time policy is fixed and finalization must use that value; do not attempt to change the policy during finalization. This freeze is enforced through `status.finalizationPolicy`: the first finalization reconcile records the current `onDelete` into that immutable field, and every later reconcile finalizes from the recorded value, so a concurrent change to `spec.lifecycle.onDelete` during the terminating window (for example GitOps self-heal) cannot redirect finalization. A validating admission webhook would freeze `onDelete` directly and may be added as later hardening; it is intentionally avoided in v1 (section 4.5).
+- `onDelete` is mutable only while the request is active. The first finalization reconcile records the policy in the immutable field `status.finalizationPolicy`, and every later one uses the recorded value. `Delete` is recorded only if the spec did not change since the operator last observed it. Deleting a request raises `metadata.generation` by exactly one, so a larger step reveals a change. The operator then records `Retain` and sends the Warning `DeletePolicyNotApplied`, because a claim that was kept can still be deleted, but not the reverse. An admission policy also refuses spec changes once deletion is requested.
 
 ## 8. Error handling and recovery
 
@@ -437,11 +450,18 @@ Never describe `onDelete: Delete` as a guaranteed backend deletion or `onDelete:
 | StorageClass missing during expansion | Do not patch claim; report actionable condition |
 | Terminal PVC resize failure | `Ready=False` if actual capacity is below target; `Degraded=True`, reason `ResizeFailed`; allow only the documented lower-target recovery when it remains above actual capacity |
 | StorageClass disallows expansion | Do not patch claim; report unsupported expansion |
-| User decreases requested size | Do not shrink actual capacity; report `ShrinkNotSupported` unless the failed-resize recovery exception applies |
+| User decreases requested size | Do not shrink actual capacity; report `ShrinkNotSupported` unless the failed-expansion recovery exception applies |
 | User changes immutable field | Do not recreate; report `ImmutableFieldChange` |
 | PVC deletion is delayed by protection | Keep finalizer and wait |
 | API conflict / timeout / throttling | Return error or bounded retry; re-read latest object before retrying |
 | Operator restarts during finalization | Re-read state and repeat idempotently |
+| PVC creation refused | `Ready=False`, `Degraded=True`, reason `PVCCreateRejected`; retry every 30 s |
+| PVC resize refused | `Degraded=True`, reason `ResizeRejected`; leave the claim unchanged |
+| PVC deletion refused | `Ready=False`, `Degraded=True`, reason `PVCDeleteRejected`; keep the finalizer and retry every 30 s |
+| Request deleted with `Delete`, after a spec change the operator had not seen | Record `Retain`; Warning `DeletePolicyNotApplied`; leave the claim in place |
+| Spec fails defensive validation | `Ready=False`, `Degraded=True`, reason `InvalidSpec`; create and change nothing |
+| Resize error that Kubernetes still retries | `Ready=False`, reason `Resizing`; after 10 minutes also `Degraded=True`, reason `ResizeFailed`; allow a lower target above the actual capacity |
+| Request deleted with `Delete`, the recorded PVC is gone, and its name is reused | Warning `OwnershipMismatch`; leave the other PVC untouched; complete finalization |
 
 Do not create a replacement PVC automatically when a claim becomes `Lost` or when a previously recorded PVC UID is no longer present. The operator cannot know whether data is recoverable or whether a replacement would mask a storage incident. For `PVCMissing`, an administrator must inspect the PV/backend reclaim outcome. If a fresh, empty volume is desired, delete the old request after reviewing the retention implications and create a new `StorageRequest` with a different name; v1 has no in-place reset of `status.pvcUID` and no automatic recovery/adoption workflow.
 
@@ -511,6 +531,11 @@ Emit Kubernetes Events for meaningful transitions and user-actionable failures, 
 - `PVCMissing`
 - `PVCDeleting`
 - `ResizeFailed`
+- `PVCCreateRejected`
+- `PVCDeleteRejected`
+- `ResizeRejected`
+- `OwnershipMismatch`
+- `DeletePolicyNotApplied`
 
 Use structured logs with namespace, request name, request UID, generation, PVC name, and outcome. Avoid logging secrets or backend credentials (none should be handled in this design).
 
@@ -547,6 +572,7 @@ Production deployments should:
 - Treat StorageClass names and access modes as policy-sensitive inputs.
 - Run the controller as non-root, with a read-only root filesystem where practical, and without host mounts or CSI socket access.
 - Use TLS for metrics endpoints and restrict metrics access to monitoring components.
+- Install the marker policy, which lets only principals that may patch `storagerequests/status` change the `request-uid` annotation or the `managed` label, and the freeze policy, which refuses spec changes to a deleted `StorageRequest`.
 
 The operator must not accept arbitrary PVC annotations, volume attributes, secrets, or backend parameters from the custom resource in v1.
 
@@ -559,6 +585,8 @@ The operator must not accept arbitrary PVC annotations, volume attributes, secre
 - Configure graceful termination so the active reconcile can stop cleanly; correctness must not depend on completing a reconcile before shutdown because all actions are idempotent.
 - Scope caches and watches to the namespaces the operator is authorized to manage where possible.
 - Do not hold in-memory state between reconciles. A restarted or newly elected leader must recover entirely from Kubernetes API objects.
+
+The CRD and the operator are published as two files, `crds.yaml` and `operator.yaml`. Install and upgrade the CRD first. Removing the operator means deleting only `operator.yaml`, which leaves every request and its PVC in place, except in the operator's own namespace, which the file contains. Deleting `crds.yaml` deletes every request, and the PVCs of those set to `Delete`.
 
 ### 11.1 Suggested metrics
 
@@ -617,7 +645,7 @@ Run against a cluster with a working CSI provisioner and a disposable StorageCla
 2. Verify the PVC transitions to `Bound` and the custom resource becomes `Ready=True`.
 3. Mount the PVC from a test Pod and write/read a marker file (Filesystem mode).
 4. Increase the requested size where the test StorageClass supports expansion; verify PVC request and reported capacity converge.
-5. Verify an ordinary shrink request is rejected without changing PVC size; verify a terminally failed expansion can be retried with a lower target that remains above actual capacity.
+5. Verify an ordinary shrink request is rejected without changing PVC size; verify a failed expansion can be retried with a lower target that remains above actual capacity.
 6. Delete a request with `onDelete: Retain`; verify the PVC remains and is detached from active reconciliation when it was not already terminating.
 7. Delete a request with `onDelete: Delete`; verify the PVC is removed after consumers stop.
 8. Run delete tests with both `Delete` and `Retain` PV reclaim policies only in an isolated test environment, and verify the backend implications explicitly.
@@ -635,7 +663,7 @@ The implementation is not complete until all of the following are true:
 - [ ] A PVC missing after its UID is recorded is not recreated automatically.
 - [ ] Pending and Bound states are reflected accurately in status.
 - [ ] A bound PVC can be expanded only when its StorageClass supports expansion; a larger requested size on a still-unbound claim is deferred (Kubernetes forbids the request change before bind) and applied on the first reconcile after the claim binds.
-- [ ] Actual volume capacity is never reduced; a lower failed-resize target is accepted only when it remains strictly above actual capacity and Kubernetes reports a terminal resize failure.
+- [ ] Actual volume capacity is never reduced; a lower failed-resize target is accepted only when it remains strictly above actual capacity and Kubernetes reports a failed expansion on the claim (section 6.4, rule 3).
 - [ ] Ready remains false while Kubernetes reports resize work pending/in progress or actual capacity is below the desired target.
 - [ ] StorageClass, access mode, and volume mode changes do not trigger PVC replacement.
 - [ ] `Retain` leaves a non-terminating, exactly-owned PVC intact after request deletion; if another actor has already initiated PVC deletion, the operator emits a warning and does not falsely report retention.
@@ -675,7 +703,7 @@ kubectl get pvc app-data -n demo
 kubectl describe pvc app-data -n demo
 ```
 
-Request a capacity increase by changing `spec.storage.size` to a larger quantity and applying the manifest. Do not reduce it as a normal operation. The only supported lower target is the documented recovery path after a terminal expansion failure, and the new target must remain strictly above the PVC's actual reported capacity.
+Request a capacity increase by changing `spec.storage.size` to a larger quantity and applying the manifest. Do not reduce it as a normal operation. The only supported lower target is the documented recovery path after a failed expansion (section 6.4, rule 3), and the new target must remain strictly above the PVC's actual reported capacity.
 
 Retain storage on request deletion (default):
 
@@ -732,12 +760,12 @@ The following decisions are now part of the v1alpha1 contract; they are not impl
 |---|---|
 | What happens if a managed PVC disappears while its request remains? | Once `status.pvcUID` is recorded, report `PVCMissing` and do not recreate a new volume automatically. An administrator must explicitly resolve the request. |
 | How is a PVC replacement with the same name detected? | Verify the request UID annotation and the recorded PVC object's UID. A mismatch is never adopted, patched, or deleted. |
-| Can users change `onDelete`? | Yes, while the `StorageRequest` is active. The value at deletion time is authoritative. `Delete` is destructive and must be controlled through RBAC/GitOps review. |
-| Can a failed resize target be reduced? | Yes, only when Kubernetes reports a terminal resize failure and the new target is strictly greater than the PVC's actual reported capacity. This changes the pending target; it never shrinks the volume. |
+| Can users change `onDelete`? | Yes, while the `StorageRequest` is active. The value at deletion time is authoritative. The operator applies `Delete` only when it can tell that this was the value at deletion time (section 7.4). `Delete` is destructive and must be controlled through RBAC/GitOps review. |
+| Can a failed resize target be reduced? | Yes, only when the PVC reports an infeasible resize or a resize error (section 6.4, rule 3) and the new target is strictly greater than the PVC's actual reported capacity. This changes the pending target; it never shrinks the volume. |
 | What does `Ready=True` mean? | The PVC is Bound, actual capacity meets the requested target, and no resize operation is reported as pending/in progress. |
 | What if no default StorageClass exists when the PVC is created? | Leave the field omitted. Kubernetes may assign a default retroactively when one later becomes available. The operator accepts that API-server change and does not migrate a claim itself. |
-| Is an admission webhook required for positive quantity validation? | No for the Kubernetes 1.29+ baseline: use CRD CEL quantity validation and repeat the validation in Go. |
-| What is the minimum platform baseline? | Kubernetes 1.29+. OpenShift releases must meet the same bundled Kubernetes API baseline and pass the operator's CSI-backed test matrix. |
+| Is an admission webhook required for positive quantity validation? | No for the supported Kubernetes versions: use CRD CEL quantity validation and repeat the validation in Go. |
+| What is the minimum platform baseline? | Kubernetes 1.35 to 1.38. An OpenShift release needs a bundled Kubernetes in that range and must pass the operator's CSI-backed test matrix. |
 
 The API-group selection gate is resolved: the group is `storage.base-domain.io`, a domain controlled by the project. It is fixed for v1alpha1; changing an installed API group is a breaking migration, so it must not be repurposed.
 
@@ -757,21 +785,20 @@ This document is approved as the implementation contract for v1alpha1. The appro
 - [Kubebuilder: Using Finalizers](https://book.kubebuilder.io/reference/using-finalizers.html)
 - [Kubebuilder: Predicates and Watches](https://kubebuilder.io/reference/watching-resources/predicates-with-watch)
 
-## 19. Open design items for v1.2
+## 19. Open design items
 
-This list is a to-do, not part of the v1.1 contract. Each item needs a decision
+This list is a to-do, not part of the v1.2 contract. Each item needs a decision
 before the work that depends on it starts. Step and CI numbers refer to
 [`next-steps-plan.md`](next-steps-plan.md).
 
 | ID | Gap | Proposed resolution | Decide before |
 |---|---|---|---|
-| D-1 | **`patch` on a PVC is enough to have it deleted.** Anyone who can patch a PVC and create a same-name request can add the request's UID to the claim. The operator then treats it as its own (section 5.3, rule 1) and deletes it under `onDelete: Delete`, although that user may not delete PVCs | Ship a `ValidatingAdmissionPolicy` that lets only users who may patch `storagerequests/status` change the request UID annotation and the managed label. It needs no webhook and is stable since Kubernetes 1.30. The attack and the fix were both confirmed on Kind ([handoff, PR 5](ci-handoff.md#pr-5-marker-policy-design-item-d-1)). **Approved 2026-12-24, not built yet** | Step 5 |
+| D-1 | **`patch` on a PVC is enough to have it deleted.** Anyone who can patch a PVC and create a same-name request can add the request's UID to the claim. The operator then treats it as its own (section 5.3, rule 1) and deletes it under `onDelete: Delete`, although that user may not delete PVCs | Ship a `ValidatingAdmissionPolicy` that lets only users who may patch `storagerequests/status` change the request UID annotation and the managed label. It needs no webhook and is stable since Kubernetes 1.30. The attack and the fix were both confirmed on Kind ([handoff, PR 5](ci-handoff.md#pr-5-marker-policy-design-item-d-1)). **Decided: yes.** Open until the policy ships | Step 5 |
 | D-2 | **No upgrade or rollback contract.** Nothing says what an older operator must do with objects written by a newer one, or which upgrade paths are supported | Support upgrading from, and rolling back to, the previous minor release. Never rename the finalizer or identity markers. New status fields stay optional | Step 21 |
-| D-3 | **The install bundle contains the CRD.** `kubectl delete -f install.yaml` would delete every request, and with it the PVCs set to `Delete`. The guard in step 3 covers only `make` | Publish the CRD and the operator as separate files | CI-7 |
-| D-4 | **Two condition reasons are missing from the contract.** The code reports `InvalidSpec` and `ResizeRejected`; section 4.5 lists neither | Add both to sections 4.5 and 8 | Step 5 |
+| D-3 | **The install bundle contains the CRD.** `kubectl delete -f install.yaml` would delete every request, and with it the PVCs set to `Delete`. The guard in step 3 covers only `make` | Publish the CRD and the operator as separate files. **Decided: two files.** Open until CI-7 ships them | CI-7 |
 | D-5 | **Readiness does not mean ready.** `/readyz` always succeeds, even before the caches have synced, so a rollout can replace a working replica with one that cannot work yet | Report ready only after the caches sync | Step 17 |
 | D-6 | **A claim can stay `Pending` forever unnoticed.** The request reports `Provisioning` with no time limit, metric, or alert | Keep the condition, because waiting for a first consumer is normal. Add a metric for time spent provisioning, and an alert | Step 18 |
-| D-7 | **No rule for supported Kubernetes versions.** The baseline is 1.29+, but only 1.37 has been tested | Support the minor versions Kubernetes itself supports, today 1.35–1.38, and raise the baseline to match | CI-6 |
+| D-7 | **Supported Kubernetes versions.** The range in the header is decided, but only 1.37 is tested on `main` | **Decided: 1.35 to 1.38.** Open until CI tests every version | CI-6 |
 | D-8 | **No service objectives.** Section 11 sets no measurable target for speed, failover, or errors | Adopt the targets in phase 3 of the plan once the load test confirms them | Step 19 |
 | D-9 | **The API accepts more than is tested.** `Block`, `ReadWriteOncePod`, `ReadWriteMany`, and `ReadOnlyMany` have no E2E item in section 12.3 | Test the first two in Kind. Document the other two as accepted but not verified until a multi-node cluster is available | CI-5 |
 | D-10 | **No artifact contract.** The registry, image name, platforms, and signing are undefined, and the binary does not report its version | GitHub Container Registry, amd64 and arm64, signed by digest. Log the version at startup and export it as a metric | CI-7 |

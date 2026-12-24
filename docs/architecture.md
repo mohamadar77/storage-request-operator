@@ -1,6 +1,6 @@
 # Architecture
 
-This document summarizes the architecture approved in [the v1.1 design](design.md). If a summary here differs from the design contract, `docs/design.md` is authoritative.
+This document summarizes the architecture approved in [the v1.2 design](design.md). If a summary here differs from the design contract, `docs/design.md` is authoritative.
 
 ## Responsibility boundary
 

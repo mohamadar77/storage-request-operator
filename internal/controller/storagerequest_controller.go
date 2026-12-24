@@ -70,7 +70,7 @@ const maxEventNote = 1024
 
 // StorageRequestReconciler reconciles a StorageRequest object.
 //
-// Safety contract (design v1.1, sections 5, 6.2, and 6.5):
+// Safety contract (design v1.2, sections 5, 6.2, and 6.5):
 //
 //   - the finalizer is persisted before any PVC is created;
 //   - a PVC is created only when no PVC UID was ever recorded, and that is

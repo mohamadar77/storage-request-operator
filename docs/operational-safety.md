@@ -1,6 +1,6 @@
 # Operational safety contract
 
-This document highlights the data-safety behaviors in [design v1.1](design.md). The design document remains authoritative.
+This document highlights the data-safety behaviors in [design v1.2](design.md). The design document remains authoritative.
 
 ## PVC ownership
 

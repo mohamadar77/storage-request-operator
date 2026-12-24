@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (2026-12-23); the decisions listed below are open unless marked approved
 - **Reviewed at:** `ecb6656` (PR 79) and `598efef` (`main`)
-- **Contract:** [`design.md`](design.md) v1.1 stays authoritative. Steps marked **[design]** wait for step 5.
+- **Contract:** [`design.md`](design.md) v1.2 stays authoritative. Steps marked **[design]** wait for step 5.
 
 ## Summary
 
@@ -38,28 +38,32 @@ instructions are in [`ci-handoff.md`](ci-handoff.md). These items run alongside 
 | CI-4 | **Coverage rule.** Specs labeled by acceptance criterion; skips and uncovered criteria fail the build | The list of known gaps exists and can only shrink | After CI-3 |
 | CI-5 | **Specs no step covers:** E04–E07, E12, E15, E16, E18, E19, E21, E23, E27, E29, and the refusal half of E25. Split by shard | Each passes on every supported version | With steps 10–13 |
 | CI-6 | **Nightly.** All shards on every supported version, `core` on arm64, fuzzing of size validation, rescan of the last release | A failure opens or updates one issue | Extends step 14 |
-| CI-7 | **Release.** Build once, test that digest, sign, install as a user would, owner approval, publish. Fix `docker-buildx`, which ignores build failures | A failed build or test publishes no version tag and no release | Extends step 15 |
+| CI-7 | **Release.** Build once, test that digest, sign, install as a user would, owner approval, publish. Fix `docker-buildx`, which ignores build failures | A failed build or test publishes no version tag and no release. `crds.yaml` comes from `config/crd` and `operator.yaml` from `config/undeploy`, which already holds everything except the CRD; `make build-installer` writes these two files instead of `dist/install.yaml` | Extends step 15 |
 | CI-8 | **Rollback test** to the previous release with live requests (E31) | Requests and claims are unchanged after going back | With step 23 |
 
-**Design gaps:** eleven open items, D-1 to D-11, are listed in
-[design section 19](design.md#19-open-design-items-for-v12). Start with D-1: it
+**Design gaps:** ten open items, D-1 to D-3 and D-5 to D-11, are listed
+in [design section 19](design.md#19-open-design-items). Start with D-1: it
 lets someone who may only patch a PVC have it deleted.
 
 ## Phase 1: missing implementation
 
-Steps 4 to 8 are worked out, with code and tests, in
-[`phase-1-design.md`](phase-1-design.md). Its decisions are approved for the design
-only, and implementation has not started. It also adds
-five changes that are not in this table.
+Steps 4 to 8e are worked out, with code and tests, in
+[`phase-1-design.md`](phase-1-design.md), which also gives the order to merge them in.
+Steps 8a to 8e were added by that design.
 
 | Step | Change | Done when |
 |---|---|---|
 | 3 | **Uninstall guard.** `make uninstall` refuses while requests exist, unless forced. `make undeploy` leaves the CRD in place | It refuses when requests exist and when the cluster cannot be reached |
 | 4 | **Data-loss warnings** in the README and `operational-safety.md` (see below) | Reviewed by the owner |
-| 5 | **Design v1.2:** new condition reasons for steps 6 and 7, an ADR for reattaching retained claims, and design items D-1 and D-4 | Approved |
+| 5 | **Done.** **Design v1.2:** new condition reasons for steps 6 and 7, an ADR for reattaching retained claims, and design items D-1 and D-4 | Approved |
 | 6 | **[design] Report refused PVC creation** (quota, LimitRange, policy) as `Degraded=True`, reason `PVCCreateRejected`, and retry every 30 s | The reason appears once, and the PVC is created within 30 s of raising the quota |
 | 7 | **[design] Report deletion progress.** `Ready=False`, reason `Deleting`, while waiting for the claim; `Degraded=True`, reason `OwnershipMismatch`, when blocked | No terminating request shows `Ready=True` |
 | 8 | **JSON logs at info level** by default | Manager Pod logs are JSON |
+| 8a | **Stop the retry loop** on a refused call whose message keeps changing (design PR 1). Needed before step 6 | A refused call is repeated only on the 30 s requeue |
+| 8b | **[design] Freeze the deletion policy** at the moment of deletion (design PR 7) | A spec change after deletion never deletes a claim |
+| 8c | **[design] Recover from failed expansions** (design PR 8) | A lower size works after any resize error on the claim, and a lasting error shows as `Degraded` |
+| 8d | **[design] Refuse impossible specs** in the CRD (design PR 9) | `kubectl apply` names the bad field |
+| 8e | **[design] Finish a blocked `Delete`** once the recorded claim is gone (design PR 10) | No request waits for a claim that no longer exists |
 
 **Step 4 must say:**
 
@@ -67,7 +71,8 @@ five changes that are not in this table.
 - Deleting the CRD deletes every request, and the PVCs of those set to `Delete`.
 - Restore PVCs before requests. If the request comes first, the operator creates
   a new, empty claim, and the original can no longer be restored under that name.
-  Even in the right order, the request reports `OwnershipMismatch` until step 20 ships.
+  Even in the right order, the request reports `OwnershipMismatch` until someone
+  reattaches the claim ([ADR 0002](adr/0002-reattach-retained-claims.md)).
 
 **Watch out for:**
 
@@ -117,7 +122,7 @@ requests, warm standby caches, and a label-filtered PVC cache.
 
 | Step | Change | Done when |
 |---|---|---|
-| 20 | **[design] Reattach retained claims**, with administrator approval bound to one PVC UID | Approved claims reattach; all others are refused |
+| 20 | **[design] Finish reattaching retained claims** ([ADR 0002](adr/0002-reattach-retained-claims.md)): restore the `managed` label, remove `orphaned-from`, publish an Event, add a runbook and an E2E spec. Required for `v0.1.0` | A reattached claim is labeled as managed again, and the runbook passes in E2E |
 | 21 | **`v1beta1`** as the storage version, after step 20 so the schema settles once | Existing alpha objects work unchanged, with no conversion webhook |
 | 22 | **Packaging and runbooks.** Helm chart, base images pinned by digest, and runbooks for stuck finalizers, missing or mismatched claims, uninstall, and restore | Each runbook has been followed once on a test cluster |
 | 23 | **Upgrade test** from the alpha with live requests, then the release checklist | `v0.1.0` is tagged; issues 62 and 65 are closed |
@@ -128,12 +133,10 @@ add a reason column to `kubectl get`; aggregate tenant roles into `edit` and
 
 ## Decisions needed
 
-The Kubernetes range, 1.35–1.38, was approved on 2026-12-24.
-
 | Decision | Before | Recommendation |
 |---|---|---|
 | Support reattaching retained claims? | Step 5 | **Approved 2026-12-24:** yes, by hand only, and required for `v0.1.0` |
-| Which Kubernetes versions? | Step 14 | 1.35–1.38, the versions Kubernetes still supports, not 1.29+. 1.34 no longer gets patches, and only 1.37 is tested today |
+| Which Kubernetes versions? | Step 14 | **Approved 2026-12-24:** 1.35–1.38 |
 | Protect the identity markers with an admission policy? | Step 5 | **Approved 2026-12-24** (design item D-1) |
 | Where are images published? | CI-7 | GitHub Container Registry, amd64 and arm64 |
 | Are the scale targets right? | Step 19 | Confirm or replace them; they are proposals |

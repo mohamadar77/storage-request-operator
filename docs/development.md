@@ -2,7 +2,7 @@
 
 This guide covers local setup, the pinned toolchain, and the standard checks for
 working on the StorageRequest Operator. The authoritative behavioral contract
-remains [`docs/design.md`](design.md) v1.1.
+remains [`docs/design.md`](design.md) v1.2.
 
 ## Pinned toolchain
 
@@ -30,9 +30,9 @@ version 4`). With a newer local Go, run `GOTOOLCHAIN=go1.26.0 make lint`. Do not
 add a `toolchain go1.27.x` directive to `go.mod` until golangci-lint is bumped
 to a release that supports it, or the CI lint job breaks.
 
-**Target platform baseline:** Kubernetes **1.29+** (design baseline). The client
-libraries above are newer than 1.29 and remain compatible with a 1.29+ API
-server. The release support matrix and the Kubernetes version used for
+**Target platform baseline:** Kubernetes **1.35 to 1.38** (design baseline). The client
+libraries above are newer than 1.35 and remain compatible with these API
+servers. The release support matrix and the Kubernetes version used for
 CSI-backed E2E are decided per the release checklist, not by this table.
 
 ## Prerequisites
@@ -90,5 +90,5 @@ CI fails if generated files drift from the committed sources.
 
 - `main` is protected; use short-lived `feat/*`, `fix/*`, or `docs/*` branches.
 - Keep commits focused with conventional-style messages.
-- Every behavior change must preserve the v1.1 safety contract or update the
+- Every behavior change must preserve the v1.2 safety contract or update the
   design first. See [`CONTRIBUTING.md`](../CONTRIBUTING.md).
