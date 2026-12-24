@@ -192,7 +192,7 @@ type StorageSpec struct {
 
 	// volumeMode selects Filesystem or Block. It is immutable after PVC creation.
 	// +optional
-	// +kubebuilder:validation:Enum=Filesystem;Block
+	// +kubebuilder:validation:Enum=Filesystem
 	// +kubebuilder:default=Filesystem
 	VolumeMode *corev1.PersistentVolumeMode `json:"volumeMode,omitempty"`
 }

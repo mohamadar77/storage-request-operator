@@ -133,7 +133,6 @@ spec:
                       after PVC creation.
                     enum:
                     - Filesystem
-                    - Block
                     type: string
                 required:
                 - size
