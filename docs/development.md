@@ -21,7 +21,7 @@ uses the same versions; update this table and the referenced files together.
 | kustomize | v5.8.1 | `Makefile` (`KUSTOMIZE_VERSION`) |
 | golangci-lint | v2.13.1 | `Makefile` (`GOLANGCI_LINT_VERSION`) |
 | logcheck lint plugin (`sigs.k8s.io/logtools`) | v0.11.0 | `.custom-gcl.yml` |
-| kind (E2E CI) | v0.33.0 | `.github/workflows/test-e2e.yml` (`KIND_VERSION`) |
+| kind (E2E CI) | v0.33.0 | `.github/workflows/ci.yml` (`go install`) |
 | envtest Kubernetes assets | derived from `k8s.io/api` (1.37) | `Makefile` (`ENVTEST_K8S_VERSION`) |
 
 **Lint needs Go 1.26.** golangci-lint v2.13.1 cannot read packages compiled by

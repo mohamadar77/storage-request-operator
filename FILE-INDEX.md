@@ -52,6 +52,6 @@ A map of the repository. The approved design at `docs/design.md` is the canonica
 
 ## Repository automation
 
-- `.github/workflows/` — lint, test, and e2e CI
+- `.github/workflows/ci.yml` — all checks on PRs and `main`; `CI gate` passes only if every other job does
 - `.github/ISSUE_TEMPLATE/`, `.github/pull_request_template.md`, `.github/dependabot.yml`
 - `.devcontainer/`, `.editorconfig`, `.gitattributes`, `.gitignore`, `.dockerignore`

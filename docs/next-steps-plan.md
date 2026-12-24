@@ -22,8 +22,8 @@ grows. Phases run in order, but step 9 can start alongside phase 1.
 
 | Step | Change | Done when |
 |---|---|---|
-| 1 | **Owner:** require `CI gate` on `main` once CI-1 has merged. The three current jobs share one name, so they cannot be required reliably. (PR 79 is merged) | A red PR cannot merge; issue 58 is closed |
-| 2 | Run E2E once per PR instead of twice (CI-1). Lint the `e2e` build tag, 3 findings today (CI-2). Group the `k8s.io/*` and controller-runtime updates. Fix stale text (listed at the end) | CI is green and Dependabot opens one Kubernetes PR |
+| 1 | **Owner:** require `CI gate` on `main` once CI-1 has merged. (PR 79 is merged) | A red PR cannot merge; issue 58 is closed |
+| 2 | Run E2E once per PR instead of twice (CI-1, done). Lint the `e2e` build tag, 3 findings today (CI-2). Group the `k8s.io/*` and controller-runtime updates. Fix stale text (listed at the end) | CI is green and Dependabot opens one Kubernetes PR |
 
 ## CI track
 
@@ -32,7 +32,7 @@ instructions are in [`ci-handoff.md`](ci-handoff.md). These items run alongside 
 
 | Item | Change | Done when | Relation to the steps |
 |---|---|---|---|
-| CI-1 | **Merge gate.** One `ci.yml` for PRs and `main`, unique job names, and a final `CI gate` job | A PR runs each check once, and `CI gate` fails when any job fails | Needed before step 1 can finish |
+| CI-1 | **Done.** **Merge gate.** One `ci.yml` for PRs and `main`, unique job names, and a final `CI gate` job | A PR runs each check once, and `CI gate` fails when any job fails | Needed before step 1 can finish |
 | CI-2 | **Fast checks.** `-race`, lint of the `e2e` tag, envtest on 1.35–1.38, CRD compatibility, workflow lint, one pinned Go version, `govulncheck` | All block merges, and `govulncheck` is clean (46 findings today, 10 of them not fixed by a newer Go) | Part of step 2 |
 | CI-3 | **E2E harness.** Everything in step 9, plus four shards, one shared image, nested time limits, and audit-log checks | All four shards run on every PR within 15 minutes | Extends step 9 |
 | CI-4 | **Coverage rule.** Specs labeled by acceptance criterion; skips and uncovered criteria fail the build | The list of known gaps exists and can only shrink | After CI-3 |
