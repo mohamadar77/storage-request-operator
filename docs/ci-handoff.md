@@ -3,7 +3,8 @@
 - **Status:** Ready to implement (2026-12-23)
 - **Why and what:** [`ci-architecture.md`](ci-architecture.md) (merged in PR 90). This page is the how
 - **Contract:** [`design.md`](design.md) v1.1. Nothing here changes it, except PR 5, which the owner approved on 2026-12-24
-- **Working code:** branch `spike/ci-harness`, commit [`09c1238`](https://github.com/mohamadar77/storage-request-operator/tree/09c1238a22ae902d437684169a587da8d0aef80f). It is a trial, **not for merge**: copy files from it as told below. Keep the branch until PR 4 has merged
+- **Newer code:** commit [`89d78d1`](https://github.com/mohamadar77/storage-request-operator/tree/89d78d1a72583e151d83c1ddf572c18b85a02665) on the same branch also has the suite setup, one example spec per shard, and the nightly and release workflows. PRs 3, 5, 10, and 11 below say what to take from it
+- **Working code:** branch `spike/ci-harness`, commit [`09c1238`](https://github.com/mohamadar77/storage-request-operator/tree/09c1238a22ae902d437684169a587da8d0aef80f). It is a trial, **not for merge**: copy files from it as told below. Keep the branch until PR 11 has merged
 
 Everything the design listed as "not verified yet" has now been run on real Kind
 clusters in GitHub Actions. PRs 1, 3, and 4 were also carried out on the spike. The results are [at the end](#evidence).
@@ -22,8 +23,8 @@ One item is one PR off `main`. Do them in this order.
 | 4 | CI-4 coverage rule | PR 3 | `test/e2e/coverage/` |
 | 5 | Marker policy (design item D-1) | PR 3 | `config/policy/pvc-markers.yaml` |
 | 6–9 | CI-5 specs, one PR per shard | PR 4 | Scenarios in `hack/e2e/probe.sh` and `probe2.sh` |
-| 10 | CI-6 nightly | PR 4 | – |
-| 11 | CI-7 release | PRs 4 and 10 | The `release` job in `hack/e2e/spike-workflow.yml` |
+| 10 | CI-6 nightly | PR 4 | From `89d78d1`: `nightly.yml` and the fuzz test |
+| 11 | CI-7 release | PRs 4 and 10 | From `89d78d1`: `release.yml`, `hack/release/`, and two edits |
 | 12 | CI-8 rollback test | Two published releases | – |
 
 To copy files from the spike:
@@ -133,7 +134,7 @@ go test -race -count=1 $$(go list ./... | grep -v '/e2e$$') -coverprofile cover.
 - `toolchain` never downgrades a newer local Go. On Go 1.27, run lint as `GOTOOLCHAIN=go1.26.12 make lint`. Say so in `development.md`.
 - Without `-count=1` the version matrix can pass without running. `TestMain` reads `KUBEBUILDER_ASSETS` before Go starts tracking it, so Go does not notice that the version changed.
 - `crdify` takes `file://` paths. Its `git://` form failed here with "reference not found".
-- Not tried on a runner yet: `shellcheck`, `dependency-review-action`, and `govulncheck` as a job. `actionlint` also runs `shellcheck` on workflow scripts when it is installed, so it may report more than it did locally.
+- `shellcheck` passes on a runner. Not tried on one yet: `dependency-review-action`, and `govulncheck` as a job. `actionlint` also runs `shellcheck` on workflow scripts when it is installed, so it may report more than it did locally.
 
 **Done when:** all jobs block, `govulncheck` reports 0 findings, no
 `Unit` log says `(cached)`, and removing an enum value from the CRD on a temporary
@@ -147,7 +148,7 @@ commit fails `verify`.
 2. Apply as a diff, because other PRs change these files too:
 
    ```bash
-   git diff 4ba8152 09c1238a22ae902d437684169a587da8d0aef80f -- Makefile test/e2e/e2e_suite_test.go test/e2e/e2e_test.go test/e2e/storagerequest_test.go .gitignore | git apply -3
+   git diff a9be88a 89d78d1a72583e151d83c1ddf572c18b85a02665 -- Makefile .gitignore test/utils/utils.go test/e2e/e2e_suite_test.go test/e2e/helpers_test.go test/e2e/e2e_test.go test/e2e/storagerequest_test.go | git apply -3
    ```
 
 3. In `ci.yml`, replace the `e2e` job with the spike's `image` and `e2e` jobs, and add `image` to `gate`.
@@ -164,11 +165,20 @@ commit fails `verify`.
 | Shard and criterion labels on the existing specs | The expansion spec always runs, on `csi-delete` |
 | Audit log and JSON report in `e2e-out/`, checked even when a spec fails | A failed run still leaves evidence, and the cluster is always deleted |
 
-**Still to write**
+The diff also contains these, so nothing is left to write:
 
-1. Move `make install` and `make deploy` from the two `BeforeAll` blocks into `BeforeSuite`, and the teardown into `AfterSuite`. Each block deploys the operator for itself today, which the new spec files should not repeat. Label the operator namespace `restricted` before deploying, and keep the teardown order PR 89 introduces.
-2. Remove the cert-manager setup and its helpers in `test/utils`. Nothing uses it.
-3. In `AfterEach`, on failure, write the operator's logs, Events, and all requests, PVCs, and PVs as YAML into the directory named by the `E2E_OUT` variable.
+| Change | Where |
+|---|---|
+| The operator is deployed once, in `BeforeSuite`, into a namespace labeled `restricted`. `AfterSuite` removes it in the order PR 89 introduced | `e2e_suite_test.go` |
+| Each spec gets its own namespace from `newNamespace`, which is deleted while the operator still runs | `helpers_test.go` |
+| After a failure, the operator's logs, the Events, and all requests, PVCs, PVs, and Pods are saved to `E2E_OUT` | `helpers_test.go` |
+| The cert-manager setup is gone. Nothing used it | `test/utils/utils.go` |
+| The download of the Kind node image is tried three times, because Docker Hub failed once in the trial. Specs are never retried | `Makefile` |
+
+It brings the `docker-buildx` and `release-files` targets of PR 11 along, which is
+harmless. The diff was tried on `main` at `a9be88a` with PR 2's change to
+`make test`: it applies and compiles. If PR 2's lint fixes conflict in
+`test/e2e/`, take the version from the spike.
 
 **Watch out for:**
 
@@ -218,9 +228,9 @@ exits 0 when a label filter matches nothing.
 
 **Approved by the owner on 2026-12-24.** It adds a cluster-wide object to every install.
 
-1. Copy `config/policy/pvc-markers.yaml`, add a `kustomization.yaml` there, and list `../policy` in `config/default/kustomization.yaml`. Kustomize prefixes both object names and the reference between them correctly.
+1. Copy `config/policy/` and `test/e2e/policy_test.go` from `89d78d1`, and list `../policy` in `config/default/kustomization.yaml`. Kustomize prefixes both object names and the reference between them correctly.
 2. Mark D-1 as resolved in `design.md` section 19, and describe the policy in `operational-safety.md` and the RBAC section.
-3. Add a spec to the `install` shard with a tenant who may patch PVCs and PVC status, but not delete PVCs or patch request status.
+3. Check that the copied spec covers this table. It uses a tenant who may patch PVCs and PVC status, but not delete PVCs or patch request status.
 
 | Action by | Expected |
 |---|---|
@@ -307,23 +317,37 @@ removed from the gaps file.
 
 ## PR 10: nightly (CI-6)
 
-1. `nightly.yml`, with `schedule` and `workflow_dispatch`. It builds both images, then calls `e2e.yml` for all shards on 1.35, 1.36, and 1.37, and for `core` on arm64.
-2. Add a fifth shard, `nightly`, which holds E23. Run `disruption` and `nightly` three times each.
-3. Fuzz the size validation for five minutes with Go's built-in fuzzing: a `FuzzValidate` test next to `api/v1alpha1/validation_test.go`, checking that validation never panics and never accepts a zero or negative size.
-4. Scan the last release image with Grype. Skip this until a release exists.
-5. A final job with `if: failure()` and `issues: write` comments on the open issue titled `Nightly failed`, or creates it.
+1. Copy `.github/workflows/nightly.yml` and `api/v1alpha1/validation_fuzz_test.go` from `89d78d1`.
+2. Remove the `push` trigger marked "Trial only".
+3. Check that E23 exists with the label `nightly`. It is in `test/e2e/disruption_test.go`.
 
-**Watch out for:** GitHub disables schedules after 60 days without repository
+| Job | Does |
+|---|---|
+| `image` | Builds amd64 and arm64, each on its own kind of runner |
+| `e2e` | All five shards on 1.35, 1.36, and 1.37, and `core` on arm64. So `disruption` and `nightly` run three times each |
+| `fuzz` | Fuzzes the size validation for five minutes. Keeps the input if it fails |
+| `scan` | Scans the last release with Grype. Passes without scanning until a release exists |
+| `notify` | On a failure on `main`, comments on the open issue titled `Nightly failed`, or creates it |
+
+**Watch out for:** `ParseQuantity` in Kubernetes hangs on sizes such as
+`1e2148483647`, before our validation runs. The fuzz test skips exponents of
+three or more digits, which the CRD refuses anyway. Keep that. GitHub disables schedules after 60 days without repository
 activity. Kind has no 1.38 image yet; add `KIND_NODE_1.38` when a Kind release has one.
 
 **Done when:** a run started by hand passes, and a forced failure opens one issue and then reuses it.
 
 ## PR 11: release (CI-7, plan step 15)
 
-**Fix the build first.** In `make docker-buildx`, the leading `-` hides failures:
-the trial confirmed it exits 0 after a failed build. Remove it from the `build`
-line. Put `--platform=$BUILDPLATFORM` in the `Dockerfile`'s first `FROM`, drop the
-`Dockerfile.cross` step, and set `PLATFORMS` to `linux/amd64,linux/arm64`.
+1. Copy `.github/workflows/release.yml` and `hack/release/` from `89d78d1`. Do not copy `release-trial.yml`.
+2. Check that the `docker-buildx` and `release-files` targets and the `PLATFORMS` line in the `Makefile` match the spike. PR 3 brought them. The old target hid failures: it exited 0 after a failed build.
+3. Put `--platform=$BUILDPLATFORM` in the `Dockerfile`'s first `FROM`, so that arm64 is cross-compiled.
+4. Add a `## [0.1.0-alpha.1]` section to `CHANGELOG.md`. The release notes come from it.
+
+| Script | Does |
+|---|---|
+| `hack/release/preflight.sh <tag>` | Refuses a malformed tag, a tag that is not on `main`, a missing changelog section, and a breaking CRD change |
+| `hack/release/notes.sh <tag>` | Prints the changelog section |
+| `hack/release/try-install.sh <dir>` | Installs the release files on the current cluster and waits for the sample to be Ready |
 
 `release.yml` runs on tags `v*`. `REPO` is `ghcr.io/mohamadar77/storage-request-operator`.
 
@@ -331,7 +355,7 @@ line. Put `--platform=$BUILDPLATFORM` in the `Dockerfile`'s first `FROM`, drop t
 |---|---|---|
 | `preflight` | Tag commit is on `main`, `CHANGELOG.md` has a section for the version, `crdify` against the last release (skip for the first) | – |
 | `build` | `build-push-action` with `push-by-digest=true`, `provenance: mode=max`, `sbom: true`. Outputs the digest. No tag is created | `packages: write` |
-| `test` | Pulls `REPO@digest` for each platform, saves it as the `image-<arch>` artifact, and calls `e2e.yml` with the nightly matrix | `packages: read` |
+| `test` | Pulls `REPO@digest` for each platform, saves it as the `image-<arch>` artifact, and calls `e2e.yml` with the nightly matrix. In the file these are two jobs, `image` and `test` | `packages: read` |
 | `sign` | Grype scan, `cosign sign --yes REPO@digest`, `attest-build-provenance` with `push-to-registry: true` | `packages: write`, `id-token: write`, `attestations: write` |
 | `user` | Verifies the signature, then installs the release files on a clean cluster and runs the sample | `packages: read` |
 | `publish` | `environment: release`. `docker buildx imagetools create -t "$REPO:$VERSION" "$REPO@$DIGEST"`, checks that the digest is unchanged, then `gh release create` | `contents: write`, `packages: write` |
@@ -345,6 +369,12 @@ Pinned actions: `docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f49
 `sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab` (v4.1.4),
 `actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8`
 (v4.2.2), `anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6` (v7.4.3).
+
+**Watch out for:**
+
+- A new GHCR package may start out private. The `user` job therefore copies the registry login to the Kind node, so that the cluster can pull the image.
+- `create-storage-record: false` is set on purpose. The action's default needs one more permission.
+- The signer that `cosign verify` expects contains the workflow's file name. Renaming `release.yml` breaks it.
 
 **Done when:** `v0.1.0-alpha.1` is published, and a tag whose tests fail
 publishes no version tag and no release.
@@ -390,6 +420,15 @@ GitHub deletes logs after a while, so the results are repeated here.
 | PRs 3 and 4 as described, without "still to write" | `core` ran 5 specs and `storage` 1, no broken audit rule, coverage and `CI gate` green |
 | Unit and envtest suites with `-race`, updated modules, and Go 1.26.12 | Pass on 1.35, 1.36, 1.37, and 1.38 (1.37 without `-race`) |
 | Release rehearsal | Two platforms, same digest before and after tagging |
+
+Later runs at `89d78d1`, which has everything from PR 3 on in example form:
+
+| Run | Result |
+|---|---|
+| [CI](https://github.com/mohamadar77/storage-request-operator/actions/runs/51555111718) | Green with four shards, in about 7 minutes |
+| [Nightly](https://github.com/mohamadar77/storage-request-operator/actions/runs/51555111791) | All 16 E2E jobs green on 1.35, 1.36, 1.37, and arm64. Fuzzing found nothing. About 9.5 minutes |
+| [Release trial](https://github.com/mohamadar77/storage-request-operator/actions/runs/51555111740) | Both platforms built, the release files installed on a clean cluster, the sample became Ready, and `docker-buildx` now fails when the build fails |
+| [First nightly](https://github.com/mohamadar77/storage-request-operator/actions/runs/51553550998) | 15 of 16 green. Docker Hub refused a login while one job downloaded the node image. Hence the three tries |
 
 ### Timings
 
