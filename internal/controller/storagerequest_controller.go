@@ -513,6 +513,33 @@ func managedPVCPredicate() predicate.Predicate {
 	}
 }
 
+// requestPredicate drops updates that changed only the text of a condition.
+// The controller's own status write triggers the next reconcile. If that write
+// only carries a new message from the API server, reacting to it would repeat a
+// refused call without any pause, because the next refusal can read differently
+// again. The fallback requeue still retries.
+func requestPredicate() predicate.Predicate {
+	return predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+		before, okBefore := e.ObjectOld.(*storagev1alpha1.StorageRequest)
+		after, okAfter := e.ObjectNew.(*storagev1alpha1.StorageRequest)
+		if !okBefore || !okAfter || before.ResourceVersion == after.ResourceVersion {
+			return true // a periodic resync, not a change
+		}
+		return !equality.Semantic.DeepEqual(withoutConditionText(before), withoutConditionText(after))
+	}}
+}
+
+// withoutConditionText returns a copy without condition messages and without the
+// metadata that every write changes.
+func withoutConditionText(sr *storagev1alpha1.StorageRequest) *storagev1alpha1.StorageRequest {
+	out := sr.DeepCopy()
+	out.ResourceVersion, out.ManagedFields = "", nil
+	for i := range out.Status.Conditions {
+		out.Status.Conditions[i].Message = ""
+	}
+	return out
+}
+
 // requestForPVC maps a PVC to the StorageRequest with the same namespace and
 // name. It deliberately does not trust the annotation to pick the request: the
 // mapping is by name, and identity is decided inside Reconcile.
@@ -522,15 +549,16 @@ func requestForPVC(_ context.Context, obj client.Object) []reconcile.Request {
 	}}}
 }
 
-// SetupWithManager sets up the controller with the Manager. StorageRequest
-// events are not filtered, so finalizer and deletion-timestamp updates always
-// reconcile. PVCs are not owner-referenced, so they are watched explicitly.
+// SetupWithManager sets up the controller with the Manager. The only
+// StorageRequest events it filters out are updates to the text of a condition,
+// so finalizer and deletion-timestamp updates always reconcile. PVCs are not
+// owner-referenced, so they are watched explicitly.
 func (r *StorageRequestReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.Recorder == nil {
 		r.Recorder = mgr.GetEventRecorder("storagerequest-controller")
 	}
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&storagev1alpha1.StorageRequest{}).
+		For(&storagev1alpha1.StorageRequest{}, builder.WithPredicates(requestPredicate())).
 		Watches(&corev1.PersistentVolumeClaim{},
 			handler.EnqueueRequestsFromMapFunc(requestForPVC),
 			builder.WithPredicates(managedPVCPredicate())).

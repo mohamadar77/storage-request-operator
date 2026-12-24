@@ -30,6 +30,10 @@ The format is inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0
 - `make undeploy` no longer removes the CRD, and `make uninstall` refuses to remove it while any `StorageRequest` exists, because deleting the CRD deletes every request and the PVCs of those set to `onDelete: Delete`. `make undeploy` also refuses while the operator's namespace, which it deletes, holds a request or any PVC. Both refuse when they cannot check. Only `make uninstall force=true` skips the check. To remove everything, run `make undeploy` and then `make uninstall`.
 - Docs: rewrote `FILE-INDEX.md` to map the actual repository and updated the README status note.
 
+### Fixed
+
+- A refused PVC resize no longer repeats without a pause when every refusal reads differently, for example when an admission webhook puts a request ID in its message. The controller reacted to its own status write, which carried the new message, and so repeated the refused call many times per second. It now ignores updates that change only the text of a condition and retries on the 30-second fallback requeue.
+
 ### Not yet implemented
 
 - CSI-backed end-to-end tests (milestone 8).
