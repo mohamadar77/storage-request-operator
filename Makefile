@@ -79,6 +79,8 @@ setup-test-e2e test-e2e cleanup-test-e2e: export KUBECONFIG = $(LOCALBIN)/e2e.ku
 
 .PHONY: setup-test-e2e
 setup-test-e2e: kind ## Create the Kind cluster for e2e tests, with the CSI driver
+	# Docker Hub fails now and then. If all tries fail, kind reports the error.
+	@for wait in 10 30 0; do docker pull -q "$(KIND_NODE_$(K8S_VERSION))" && break; sleep $$wait; done
 	"$(KIND)" create cluster --name $(KIND_CLUSTER) --image $(KIND_NODE_$(K8S_VERSION)) --config test/e2e/cluster/kind.yaml --wait 120s
 	"$(KUBECTL)" apply -k test/e2e/cluster/csi
 	"$(KUBECTL)" rollout status statefulset/csi-hostpathplugin --timeout=180s
