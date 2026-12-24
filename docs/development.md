@@ -90,7 +90,7 @@ CI fails if generated files drift from the committed sources.
 ## Checks that only CI runs
 
 - Unit tests on Kubernetes 1.35 to 1.38. Locally: `make test ENVTEST_K8S_VERSION=1.35`.
-- `govulncheck`, dependency review, `actionlint`, and `shellcheck`.
+- `govulncheck`, `actionlint`, and `shellcheck`.
 - `hack/check-crd-compatibility.sh <base>` refuses breaking CRD changes. To make
   one on purpose, add the line it prints to `hack/accepted-crd-changes.txt`, with the reason.
 
