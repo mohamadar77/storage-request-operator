@@ -1,0 +1,3 @@
+# Breaking CRD changes made on purpose, for check-crd-compatibility.sh.
+# Copy the line that the script prints, which starts with "- ", and give the
+# reason in a comment above it. Drop a line once a release contains the change.
