@@ -92,3 +92,4 @@ CI fails if generated files drift from the committed sources.
 - Keep commits focused with conventional-style messages.
 - Every behavior change must preserve the v1.1 safety contract or update the
   design first. See [`CONTRIBUTING.md`](../CONTRIBUTING.md).
+
