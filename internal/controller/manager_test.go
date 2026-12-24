@@ -18,6 +18,8 @@ package controller
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -25,10 +27,12 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -40,6 +44,23 @@ import (
 	storagev1alpha1 "github.com/mohamadar77/storage-request-operator/api/v1alpha1"
 )
 
+// refusingClient refuses every PVC patch with a message that never repeats, as
+// an admission webhook that puts a request ID in its message does.
+type refusingClient struct {
+	client.Client
+	attempts *atomic.Int64
+}
+
+func (c refusingClient) Patch(
+	ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption,
+) error {
+	if _, ok := obj.(*corev1.PersistentVolumeClaim); ok {
+		return apierrors.NewForbidden(schema.GroupResource{Resource: resourcePVC}, obj.GetName(),
+			fmt.Errorf("denied, request %d", c.attempts.Add(1)))
+	}
+	return c.Client.Patch(ctx, obj, patch, opts...)
+}
+
 // This test runs the controller the way the manager binary does: through a
 // real manager, informer cache, and watch. It covers the wiring the direct
 // Reconcile tests cannot: SetupWithManager, the cached client, and the
@@ -47,8 +68,9 @@ import (
 // watch, and Events published to the API server.
 var _ = Describe("StorageRequest controller running in a manager", func() {
 	// startManager runs the controller in a manager whose cache is limited to a
-	// fresh namespace, and returns that namespace.
-	startManager := func() string {
+	// fresh namespace, and returns that namespace. wrap may replace the client
+	// the controller uses.
+	startManager := func(wrap ...func(client.Client) client.Client) string {
 		GinkgoHelper()
 		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "mgr-"}}
 		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
@@ -64,8 +86,12 @@ var _ = Describe("StorageRequest controller running in a manager", func() {
 			Controller: config.Controller{SkipNameValidation: new(true)},
 		})
 		Expect(err).NotTo(HaveOccurred())
+		c := mgr.GetClient()
+		for _, w := range wrap {
+			c = w(c)
+		}
 		Expect((&StorageRequestReconciler{
-			Client:    mgr.GetClient(),
+			Client:    c,
 			APIReader: mgr.GetAPIReader(),
 			Scheme:    mgr.GetScheme(),
 		}).SetupWithManager(mgr)).To(Succeed())
@@ -257,6 +283,59 @@ var _ = Describe("StorageRequest controller running in a manager", func() {
 			g.Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &corev1.PersistentVolumeClaim{}))).To(BeTrue())
 			g.Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &storagev1alpha1.StorageRequest{}))).To(BeTrue())
 		}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
+	})
+
+	It("retries a refused resize on the fallback interval even when every refusal reads differently", func() {
+		var attempts atomic.Int64
+		namespace := startManager(func(c client.Client) client.Client {
+			return refusingClient{Client: c, attempts: &attempts}
+		})
+		key := types.NamespacedName{Namespace: namespace, Name: requestName}
+		sc := &storagev1.StorageClass{
+			ObjectMeta:           metav1.ObjectMeta{Name: namespace + "-class"},
+			Provisioner:          "example.com/test",
+			AllowVolumeExpansion: new(true),
+		}
+		Expect(k8sClient.Create(ctx, sc)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, sc))).To(Succeed()) })
+		sr := newRequest(namespace)
+		sr.Spec.Storage.StorageClassName = &sc.Name
+		Expect(k8sClient.Create(ctx, sr)).To(Succeed())
+
+		expectReady := func(status metav1.ConditionStatus) {
+			GinkgoHelper()
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, key, sr)).To(Succeed())
+				g.Expect(meta.IsStatusConditionPresentAndEqual(
+					sr.Status.Conditions, storagev1alpha1.ConditionReady, status)).To(BeTrue())
+			}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
+		}
+
+		By("binding the PVC")
+		expectReady(metav1.ConditionFalse)
+		pvc := &corev1.PersistentVolumeClaim{}
+		Expect(k8sClient.Get(ctx, key, pvc)).To(Succeed())
+		pvc.Status.Phase = corev1.ClaimBound
+		pvc.Status.Capacity = corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}
+		Expect(k8sClient.Status().Update(ctx, pvc)).To(Succeed())
+		expectReady(metav1.ConditionTrue)
+		waitSettled(key)
+		Expect(attempts.Load()).To(BeZero())
+
+		By("raising the size, which the API server refuses")
+		base := sr.DeepCopy()
+		sr.Spec.Storage.Size = resource.MustParse("2Gi")
+		Expect(k8sClient.Patch(ctx, sr, client.MergeFrom(base))).To(Succeed())
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, key, sr)).To(Succeed())
+			degraded := meta.FindStatusCondition(sr.Status.Conditions, storagev1alpha1.ConditionDegraded)
+			g.Expect(degraded).NotTo(BeNil())
+			g.Expect(degraded.Reason).To(Equal(storagev1alpha1.ReasonResizeRejected))
+		}, watchTimeout, 50*time.Millisecond).Should(Succeed())
+
+		// The first refusal changes the reason, which triggers one more attempt.
+		// After that only the 30-second fallback requeue may retry.
+		Consistently(attempts.Load, 2*time.Second, 100*time.Millisecond).Should(BeNumerically("<=", 2))
 	})
 
 	It("does not reconcile for events of an unmarked same-name PVC", func() {
