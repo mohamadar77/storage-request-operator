@@ -228,7 +228,7 @@ Restore PVCs first, then `StorageRequest` objects.
 
 ## PR 3: design v1.2
 
-**Branch:** `docs/design-v1.2`. Docs only. Merging it is the approval for PRs 4 and 5.
+**Branch:** `docs/design-v1.2`. Docs only. Merging it approves the design of PRs 4, 5, and 7 to 10.
 
 ### Changes to `design.md`
 
