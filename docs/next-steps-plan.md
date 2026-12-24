@@ -1,6 +1,6 @@
 # Next-step plan
 
-- **Status:** Accepted (2026-12-23); the decisions listed below are still open
+- **Status:** Accepted (2026-12-23); the decisions listed below are open unless marked approved
 - **Reviewed at:** `ecb6656` (PR 79) and `598efef` (`main`)
 - **Contract:** [`design.md`](design.md) v1.1 stays authoritative. Steps marked **[design]** wait for step 5.
 
@@ -46,6 +46,11 @@ instructions are in [`ci-handoff.md`](ci-handoff.md). These items run alongside 
 lets someone who may only patch a PVC have it deleted.
 
 ## Phase 1: missing implementation
+
+Steps 4 to 8 are worked out, with code and tests, in
+[`phase-1-design.md`](phase-1-design.md). Its decisions are approved for the design
+only, and implementation has not started. It also adds
+five changes that are not in this table.
 
 | Step | Change | Done when |
 |---|---|---|
@@ -123,9 +128,11 @@ add a reason column to `kubectl get`; aggregate tenant roles into `edit` and
 
 ## Decisions needed
 
+The Kubernetes range, 1.35–1.38, was approved on 2026-12-24.
+
 | Decision | Before | Recommendation |
 |---|---|---|
-| Support reattaching retained claims? | Step 5 | Yes, with explicit approval only, and require it for `v0.1.0` |
+| Support reattaching retained claims? | Step 5 | **Approved 2026-12-24:** yes, by hand only, and required for `v0.1.0` |
 | Which Kubernetes versions? | Step 14 | 1.35–1.38, the versions Kubernetes still supports, not 1.29+. 1.34 no longer gets patches, and only 1.37 is tested today |
 | Protect the identity markers with an admission policy? | Step 5 | **Approved 2026-12-24** (design item D-1) |
 | Where are images published? | CI-7 | GitHub Container Registry, amd64 and arm64 |
