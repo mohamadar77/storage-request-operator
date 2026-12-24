@@ -1,7 +1,7 @@
 # Phase 1: detailed plan and low-level design
 
 - **Status:** Proposed, waiting for the owner (2026-12-24)
-- **Approved so far:** decisions [3, 5, and 6](#decisions-needed), for the design only. Do not implement them until the owner says so
+- **Approved so far:** decisions [1, 2, 3, 5, and 6](#decisions-needed), for the design only. Do not implement them until the owner says so
 - **Covers:** steps 4 to 8 of the [next-step plan](next-steps-plan.md), the rest of phase 1, and two data-safety decisions from the architecture review of `a9be88a`
 - **Contract:** [`design.md`](design.md) v1.1 stays authoritative until PR 3 below is approved
 - **Baseline:** `main` at `a9be88a`. Line numbers refer to that commit
@@ -49,8 +49,8 @@ All six belong to PR 3. PRs 1, 2, and 6 can start without them.
 
 | # | Decision | Recommendation | If you say no |
 |---|---|---|---|
-| 1 | Add the reasons `PVCCreateRejected` and `Deleting`, and document `InvalidSpec` and `ResizeRejected` (design item D-4) | Yes | PRs 4 and 5 stop |
-| 2 | Also add `PVCDeleteRejected` for refused deletions | Yes. It is one `case` in PR 5 | Leave out that `case`, its constant, and its spec |
+| 1 | Add the reasons `PVCCreateRejected` and `Deleting`, and document `InvalidSpec` and `ResizeRejected` (design item D-4) | **Approved 2026-12-24** | PRs 4 and 5 stop |
+| 2 | Also add `PVCDeleteRejected` for refused deletions | **Approved 2026-12-24.** It is one `case` in PR 5 | Leave out that `case`, its constant, and its spec |
 | 3 | Protect the identity markers with an admission policy (design item D-1) | **Approved 2026-12-24.** It adds one cluster-wide policy to every install | A user who may only patch a PVC can still have it deleted |
 | 4 | Reattach retained claims by setting `request-uid`, never automatically | Yes, and require it for `v0.1.0` | Restored and retained claims stay unmanaged |
 | 5 | Fix the deletion policy at the moment of deletion, with a check in the operator and an admission policy ([PR 7](#pr-7-freeze-the-deletion-policy)) | **Approved 2026-12-24, with one point to confirm:** the approval covered an unseen switch to `Delete`, but any unseen spec change [keeps the claim](#watch-out-for-3). The Event name `DeletePolicyNotApplied` is still a proposal | A claim that was `Retain` when its request was deleted can still be deleted |
