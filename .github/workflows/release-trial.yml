@@ -1,0 +1,47 @@
+# Spike only: the parts of release.yml that publish nothing.
+name: Release trial
+on:
+  push:
+    branches: [spike/ci-harness]
+permissions: {}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Cross-build both platforms
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          outputs: type=cacheonly
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          tags: example.com/storage-request-operator:ci
+          load: true
+      - run: make release-files kind IMG=example.com/storage-request-operator:ci
+      - run: bin/kind create cluster --wait 120s
+      - name: Give the node a registry login, as release.yml does
+        run: |
+          mkdir -p ~/.docker; [ -f ~/.docker/config.json ] || echo '{"auths":{}}' > ~/.docker/config.json
+          docker cp ~/.docker/config.json kind-control-plane:/var/lib/kubelet/config.json
+          docker exec kind-control-plane systemctl restart kubelet
+          kubectl wait --for=condition=Ready node --all --timeout=60s
+      - run: bin/kind load docker-image example.com/storage-request-operator:ci
+      - run: hack/release/try-install.sh dist
+      - name: shellcheck, which the design had not tried on a runner
+        run: shellcheck hack/*.sh hack/release/*.sh
+      - name: docker-buildx now fails when the build fails
+        run: |
+          printf 'FROM scratch\nCOPY nope /\n' > Dockerfile
+          if make docker-buildx IMG=localhost:5000/op:broken PLATFORMS=linux/amd64; then exit 1; fi

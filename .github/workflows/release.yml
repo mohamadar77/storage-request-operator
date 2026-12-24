@@ -1,0 +1,229 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+# Never cancel a release halfway.
+concurrency:
+  group: release
+
+env:
+  REPO: ghcr.io/${{ github.repository }}
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: hack/release/preflight.sh "$GITHUB_REF_NAME"
+      - name: The version was not released before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          released=$(gh release list -R "$GITHUB_REPOSITORY" --limit 500 --json tagName \
+            --jq 'any(.tagName == env.GITHUB_REF_NAME)')
+          test "$released" = false
+
+  build:
+    name: Build
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # Pushes by digest only. The version tag is added in "publish".
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          provenance: mode=max
+          sbom: true
+          outputs: type=image,name=${{ env.REPO }},push-by-digest=true,name-canonical=true,push=true
+
+  image:
+    name: Fetch ${{ matrix.arch }}
+    needs: build
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: read
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - env:
+          IMAGE: ${{ env.REPO }}@${{ needs.build.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker pull --platform "linux/$ARCH" "$IMAGE"
+          docker tag "$IMAGE" example.com/storage-request-operator:ci
+          docker save -o image.tar example.com/storage-request-operator:ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: image.tar
+          retention-days: 1
+
+  test:
+    name: E2E
+    needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {k8s: "1.35", arch: amd64, shards: '["core", "storage", "disruption", "install", "nightly"]'}
+          - {k8s: "1.36", arch: amd64, shards: '["core", "storage", "disruption", "install", "nightly"]'}
+          - {k8s: "1.37", arch: amd64, shards: '["core", "storage", "disruption", "install", "nightly"]'}
+          - {k8s: "1.37", arch: arm64, shards: '["core"]'}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/e2e.yml
+    with:
+      k8s: ${{ matrix.k8s }}
+      arch: ${{ matrix.arch }}
+      shards: ${{ matrix.shards }}
+
+  sign:
+    name: Scan and sign
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ env.REPO }}@${{ needs.build.outputs.digest }}
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - env:
+          IMAGE: ${{ env.REPO }}@${{ needs.build.outputs.digest }}
+        run: cosign sign --yes "$IMAGE"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REPO }}
+          subject-digest: ${{ needs.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false # Would need one more permission.
+
+  user:
+    name: Install as a user
+    needs: [build, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}@${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Verify the signature
+        run: |
+          cosign verify "$IMAGE" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF"
+      - run: make release-files kind IMG="$IMAGE"
+      - run: bin/kind create cluster --wait 120s
+      # The package may still be private, above all in the first release.
+      - name: Let the node pull the image
+        run: |
+          docker cp ~/.docker/config.json kind-control-plane:/var/lib/kubelet/config.json
+          docker exec kind-control-plane systemctl restart kubelet
+          kubectl wait --for=condition=Ready node --all --timeout=60s
+      - run: hack/release/try-install.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist
+
+  publish:
+    name: Publish
+    needs: [build, user]
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tag the tested digest
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          docker buildx imagetools create -t "$REPO:$GITHUB_REF_NAME" "$REPO@$DIGEST"
+          published=$(docker buildx imagetools inspect "$REPO:$GITHUB_REF_NAME" --format '{{.Manifest.Digest}}')
+          test "$published" = "$DIGEST"
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          hack/release/notes.sh "$GITHUB_REF_NAME" > notes.md
+          args=()
+          case "$GITHUB_REF_NAME" in *-*) args+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file notes.md \
+            "${args[@]}" dist/crds.yaml dist/operator.yaml

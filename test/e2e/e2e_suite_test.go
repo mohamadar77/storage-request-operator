@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,13 +70,14 @@ var _ = BeforeSuite(func() {
 var _ = AfterSuite(func() {
 	// Run every step even if one fails, then report all failures.
 	var errs []error
-	for _, step := range [][]string{
-		{"make", "undeploy", "ignore-not-found=true"},
-		{"kubectl", "get", "crd", storageRequestCRD}, // undeploy must keep it
-		{"make", "uninstall", "ignore-not-found=true"},
+	for _, step := range []string{
+		"make undeploy ignore-not-found=true",
+		"kubectl get crd " + storageRequestCRD, // undeploy must keep it
+		"make uninstall ignore-not-found=true",
 	} {
-		if _, err := utils.Run(exec.Command(step[0], step[1:]...)); err != nil {
-			errs = append(errs, fmt.Errorf("%v: %w", step, err))
+		args := strings.Fields(step)
+		if _, err := utils.Run(exec.Command(args[0], args[1:]...)); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", step, err))
 		}
 	}
 	Expect(errors.Join(errs...)).NotTo(HaveOccurred())

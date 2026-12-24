@@ -109,7 +109,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/e2e.yml
     with:
-      shards: '["core", "storage", "disruption", "install", "nightly"]'
+      shards: '["core", "storage", "disruption", "install"]'
 
   report:
     name: Coverage

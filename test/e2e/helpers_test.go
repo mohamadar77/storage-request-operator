@@ -142,13 +142,13 @@ var _ = ReportAfterEach(func(report SpecReport) {
 		return
 	}
 	prefix := filepath.Join(dir, fmt.Sprintf("failed-%d-", report.LeafNodeLocation.LineNumber))
-	for file, args := range map[string][]string{
-		"operator.log": {"-n", namespace, "logs", operatorDeployment, "--tail=-1"},
-		"previous.log": {"-n", namespace, "logs", operatorDeployment, "--tail=-1", "--previous"},
-		"events.txt":   {"get", "events", "-A", "--sort-by=.lastTimestamp"},
-		"objects.yaml": {"get", "storagerequests,pvc,pv,pods", "-A", "-o", "yaml"},
+	for file, args := range map[string]string{
+		"operator.log": "logs --tail=-1 -n " + namespace + " " + operatorDeployment,
+		"previous.log": "logs --tail=-1 --previous -n " + namespace + " " + operatorDeployment,
+		"events.txt":   "get events -A --sort-by=.lastTimestamp",
+		"objects.yaml": "get storagerequests,pvc,pv,pods -A -o yaml",
 	} {
-		out, err := utils.Run(exec.Command("kubectl", args...))
+		out, err := utils.Run(exec.Command("kubectl", strings.Fields(args)...))
 		if err != nil {
 			out += "\n" + err.Error()
 		}
