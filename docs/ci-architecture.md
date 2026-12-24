@@ -3,7 +3,7 @@
 - **Status:** Merged design (2026-12-23), tried out on Kind clusters, not built yet
 - **How to build it:** [`ci-handoff.md`](ci-handoff.md)
 - **Reviewed at:** `4ba8152` (`main`)
-- **Contract:** [`design.md`](design.md) v1.1 stays authoritative. This page decides how we prove it
+- **Contract:** [`design.md`](design.md) v1.2 stays authoritative. This page decides how we prove it
 - **Work items:** the CI track in [`next-steps-plan.md`](next-steps-plan.md#ci-track)
 
 "AC-n" means the nth acceptance criterion in design section 12.4.
@@ -194,7 +194,7 @@ during a crash and not only where things ended up.
 | E30 | Upgrade from the previous release with live requests | D-2 | Missing | Step 23 |
 | E31 | Roll back to the previous release | D-2 | Missing | CI-8 |
 
-"D-n" is an open design item in [design section 19](design.md#19-open-design-items-for-v12).
+"D-n" is an open design item in [design section 19](design.md#19-open-design-items).
 
 **What Kind cannot prove:** `ReadWriteMany` or `ReadOnlyMany` across nodes, zone
 topology, a cloud provider's CSI driver, and OpenShift. Those need a real cluster.

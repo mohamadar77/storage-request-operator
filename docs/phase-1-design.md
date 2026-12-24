@@ -2,7 +2,7 @@
 
 - **Status:** All [ten decisions](#decisions) approved on 2026-12-24, for the design only. Do not implement them until the owner says so
 - **Covers:** steps 4 to 8 of the [next-step plan](next-steps-plan.md), the rest of phase 1, and five decisions from the architecture review of `a9be88a`
-- **Contract:** [`design.md`](design.md) v1.1 stays authoritative until PR 3 below is approved
+- **Contract:** [`design.md`](design.md) v1.2, the result of PR 3 below
 - **Baseline:** `main` at `a9be88a`. Line numbers refer to that commit
 
 The production code on this page is complete and tested: it was copied from this

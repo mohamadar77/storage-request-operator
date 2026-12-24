@@ -6,7 +6,7 @@ Do not publish a shared-cluster or production release until all applicable items
 
 - [x] API group set to `storage.base-domain.io`, using a domain controlled by the project.
 - [x] API group is fixed for v1alpha1; it will not be renamed after consumers exist (a rename is a breaking migration).
-- [ ] Publish the exact Kubernetes version support matrix (design baseline: 1.29+).
+- [ ] Publish the exact Kubernetes version support matrix (design baseline: 1.35 to 1.38).
 - [ ] Publish exact OpenShift releases only after validation against bundled Kubernetes APIs and CSI stacks.
 - [ ] Record the supported CSI drivers, StorageClasses, access modes, and expansion behavior.
 

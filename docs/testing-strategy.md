@@ -1,6 +1,6 @@
 # Testing strategy
 
-The test strategy follows [design v1.1](design.md). A fake client is useful for fast logic tests but cannot prove behavior of a real CSI driver.
+The test strategy follows [design v1.2](design.md). A fake client is useful for fast logic tests but cannot prove behavior of a real CSI driver.
 
 ## Unit tests
 

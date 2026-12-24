@@ -1,6 +1,6 @@
 # Implementation plan
 
-This roadmap translates the approved [design v1.1](design.md) into implementation work. It is a task plan, not evidence that any item has been completed.
+This roadmap translates the approved [design v1.2](design.md) into implementation work. It is a task plan, not evidence that any item has been completed.
 
 ## Milestone 1 — Kubebuilder scaffold
 
@@ -69,7 +69,7 @@ Milestone 4 notes:
 
 - [x] Detect immutable StorageClass, access mode, and volume mode changes without replacing PVCs.
 - [x] Compare quantities with `resource.Quantity.Cmp`.
-- [x] Support initial size changes while a PVC is still unbound as specified by design v1.1.
+- [x] Support initial size changes while a PVC is still unbound as specified by design v1.2.
 - [x] For bound PVC expansion, verify the resolved StorageClass and `allowVolumeExpansion: true`.
 - [x] Patch only `PVC.spec.resources.requests.storage`.
 - [x] Implement the narrow terminal failed-resize target recovery rule.

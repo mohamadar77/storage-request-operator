@@ -1,6 +1,6 @@
 # API reference (v1alpha1)
 
-The normative API contract is [design v1.1](design.md). This page is a reader-friendly summary and must be updated alongside the design whenever API behavior changes.
+The normative API contract is [design v1.2](design.md). This page is a reader-friendly summary and must be updated alongside the design whenever API behavior changes.
 
 ## Resource identity
 
@@ -82,7 +82,7 @@ A request for a smaller size than an already provisioned PVC may remain usable: 
 
 | Field | Mutable after PVC creation? |
 |---|---|
-| Requested size | Increase; narrow failed-resize recovery only as specified in design v1.1 |
+| Requested size | Increase; narrow failed-resize recovery only as specified in design v1.2 |
 | StorageClass | No migration; an explicitly supplied value must match the existing PVC class |
 | Access modes | No |
 | Volume mode | No |
@@ -90,4 +90,4 @@ A request for a smaller size than an already provisioned PVC may remain usable: 
 
 ## Validation
 
-Use CRD schema and CEL quantity validation for the Kubernetes 1.29+ baseline, with defensive Go validation. Use `resource.Quantity` for all quantity comparisons. Do not add arbitrary PVC templates or pass-through fields in v1.
+Use CRD schema and CEL quantity validation for the Kubernetes 1.35 to 1.38 baseline, with defensive Go validation. Use `resource.Quantity` for all quantity comparisons. Do not add arbitrary PVC templates or pass-through fields in v1.

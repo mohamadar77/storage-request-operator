@@ -12,7 +12,7 @@ The operator is an orchestration layer over Kubernetes storage APIs. **It does n
 
 ## Design contract
 
-The authoritative design is [`docs/design.md`](docs/design.md) — **Kubernetes StorageRequest Operator, v1.1**. It is the implementation contract for API shape, reconciliation, ownership, resize behavior, finalization, RBAC, testing, and acceptance criteria.
+The authoritative design is [`docs/design.md`](docs/design.md) — **Kubernetes StorageRequest Operator, v1.2**. It is the implementation contract for API shape, reconciliation, ownership, resize behavior, finalization, RBAC, testing, and acceptance criteria.
 
 Key safety rules:
 
@@ -82,7 +82,7 @@ The detailed task breakdown is in [`docs/implementation-plan.md`](docs/implement
 
 ## Compatibility target
 
-- Kubernetes **1.29+** is the design baseline.
+- Kubernetes **1.35 to 1.38** is the design baseline.
 - An OpenShift release is supported only after its bundled Kubernetes API and CSI stack pass the project's test matrix.
 - CSI driver capabilities remain authoritative for access modes, provisioning, and volume expansion.
 
@@ -90,7 +90,7 @@ The supported platform matrix is a release gate and must be filled in before pub
 
 ## Documentation
 
-- [Approved design v1.1](docs/design.md) — authoritative implementation contract
+- [Approved design v1.2](docs/design.md) — authoritative implementation contract
 - [Architecture](docs/architecture.md) — control flow and component responsibilities
 - [API reference](docs/api.md) — spec, status, conditions, and mutability
 - [Implementation plan](docs/implementation-plan.md) — milestones and engineering tasks
@@ -105,7 +105,7 @@ The supported platform matrix is a release gate and must be filled in before pub
 
 ## Contributing
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md). All behavior changes must preserve the v1.1 safety contract or update the design through an explicit reviewed decision before implementation changes land.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md). All behavior changes must preserve the v1.2 safety contract or update the design through an explicit reviewed decision before implementation changes land.
 
 ## Security
 

@@ -4,7 +4,7 @@ Thanks for your interest in the StorageRequest Operator.
 
 ## Before starting
 
-1. Read [`docs/design.md`](docs/design.md), the authoritative v1.1 implementation contract.
+1. Read [`docs/design.md`](docs/design.md), the authoritative v1.2 implementation contract.
 2. Check [`docs/implementation-plan.md`](docs/implementation-plan.md) and existing issues before starting substantial work.
 3. For behavior that is not specified, open a design issue or propose an ADR rather than inventing a controller policy.
 

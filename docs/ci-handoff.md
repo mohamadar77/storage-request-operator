@@ -2,7 +2,7 @@
 
 - **Status:** Ready to implement (2026-12-23)
 - **Why and what:** [`ci-architecture.md`](ci-architecture.md) (merged in PR 90). This page is the how
-- **Contract:** [`design.md`](design.md) v1.1. Nothing here changes it, except PR 5, which the owner approved on 2026-12-24
+- **Contract:** [`design.md`](design.md) v1.2. Nothing here changes it; its sections 10.2 and 19 already require the marker policy in PR 5
 - **Newer code:** commit [`89d78d1`](https://github.com/mohamadar77/storage-request-operator/tree/89d78d1a72583e151d83c1ddf572c18b85a02665) on the same branch also has the suite setup, one example spec per shard, and the nightly and release workflows. PRs 3, 5, 10, and 11 below say what to take from it
 - **Working code:** branch `spike/ci-harness`, commit [`09c1238`](https://github.com/mohamadar77/storage-request-operator/tree/09c1238a22ae902d437684169a587da8d0aef80f). It is a trial, **not for merge**: copy files from it as told below. Keep the branch until PR 11 has merged
 

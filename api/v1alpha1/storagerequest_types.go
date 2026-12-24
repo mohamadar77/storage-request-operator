@@ -26,7 +26,7 @@ import (
 
 // Identity markers, finalizer, and condition types used across the operator.
 //
-// These values form part of the operator's data-safety contract (design v1.1,
+// These values form part of the operator's data-safety contract (design v1.2,
 // sections 5 and 7) and must not be changed without a design review: the
 // identity annotation and recorded PVC UID are the only authority for mutating
 // or deleting a managed PVC.
