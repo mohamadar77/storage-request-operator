@@ -132,7 +132,7 @@ add a reason column to `kubectl get`; aggregate tenant roles into `edit` and
 |---|---|---|
 | Support reattaching retained claims? | Step 5 | **Approved 2026-12-24:** yes, with explicit approval only, and required for `v0.1.0` |
 | Which Kubernetes versions? | Step 14 | 1.35–1.38, the versions Kubernetes still supports, not 1.29+. 1.34 no longer gets patches, and only 1.37 is tested today |
-| Protect the identity markers with an admission policy? | Step 5 | **Approved 2026-12-24:** yes (design item D-1) |
+| Protect the identity markers with an admission policy? | Step 5 | **Approved 2026-12-24** (design item D-1) |
 | Where are images published? | CI-7 | GitHub Container Registry, amd64 and arm64 |
 | Are the scale targets right? | Step 19 | Confirm or replace them; they are proposals |
 | Release `v0.1.0` as `v1beta1`? | Step 21 | Yes, while there are no consumers |
