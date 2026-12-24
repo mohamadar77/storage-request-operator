@@ -12,7 +12,7 @@ uses the same versions; update this table and the referenced files together.
 | Tool | Version | Pinned in |
 |---|---|---|
 | Go (minimum) | 1.26 | `go.mod` (`go` directive) |
-| Go (CI) | 1.26.0 | `go.mod` (`go` directive), read by the workflows through `go-version-file` |
+| Go (CI and image) | 1.26.12 | `go.mod` (`toolchain`), read by CI; `Dockerfile` (`BASE_IMAGE`). Change both together |
 | Go (local development) | 1.27.3 | not pinned; builds and tests pass, but see the lint note below |
 | Kubebuilder | 4.16.0 | `PROJECT` (`cliVersion`) |
 | controller-runtime | v0.25.0 | `go.mod` |
@@ -26,8 +26,9 @@ uses the same versions; update this table and the referenced files together.
 
 **Lint needs Go 1.26.** golangci-lint v2.13.1 cannot read packages compiled by
 Go 1.27 (it fails with `export data version 5 is greater than maximum supported
-version 4`). With a newer local Go, run `GOTOOLCHAIN=go1.26.0 make lint`. Do not
-add a `toolchain go1.27.x` directive to `go.mod` until golangci-lint is bumped
+version 4`). With a newer local Go, run `GOTOOLCHAIN=go1.26.12 make lint`: the
+`toolchain` line in `go.mod` never replaces a newer local Go. Do not raise that
+line to `go1.27.x` until golangci-lint is bumped
 to a release that supports it, or the CI lint job breaks.
 
 **Target platform baseline:** Kubernetes **1.29+** (design baseline). The client
@@ -67,7 +68,7 @@ Additional targets:
 
 ```bash
 make build       # build the manager binary into ./bin
-make lint        # golangci-lint (with Go 1.27 locally: GOTOOLCHAIN=go1.26.0 make lint)
+make lint        # golangci-lint (with Go 1.27 locally: GOTOOLCHAIN=go1.26.12 make lint)
 make test-e2e    # CSI-backed E2E (requires kind + Docker); milestone 8
 ```
 
@@ -85,6 +86,13 @@ Commit regenerated output alongside the change that caused it:
 - `zz_generated.deepcopy.go` files come from `make generate`.
 
 CI fails if generated files drift from the committed sources.
+
+## Checks that only CI runs
+
+- Unit tests on Kubernetes 1.35 to 1.38. Locally: `make test ENVTEST_K8S_VERSION=1.35`.
+- `govulncheck`, dependency review, `actionlint`, and `shellcheck`.
+- `hack/check-crd-compatibility.sh <base>` refuses breaking CRD changes. To make
+  one on purpose, add the line it prints to `hack/accepted-crd-changes.txt`, with the reason.
 
 ## Repository conventions
 

@@ -48,6 +48,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -59,11 +60,38 @@ jobs:
           git diff --exit-code
       - run: make lint-config
       - run: make lint
+      - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - run: shellcheck hack/*.sh
+      - name: The CRD has no unreviewed breaking change
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: hack/check-crd-compatibility.sh "$BASE"
+
+  vuln:
+    name: Vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
 
   unit:
     name: Unit
     needs: changes
     if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        k8s: ["1.35", "1.36", "1.37", "1.38"]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -75,7 +103,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make test
+      - run: make test ENVTEST_K8S_VERSION=${{ matrix.k8s }}
 
   e2e:
     name: E2E
@@ -100,7 +128,7 @@ jobs:
     name: CI gate
     # GitHub counts a skipped required job as passing, so this must always run.
     if: always()
-    needs: [changes, verify, unit, e2e]
+    needs: [changes, verify, vuln, unit, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -111,4 +139,4 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           jq -e '.changes.outputs.code as $code | to_entries | all(
             .value.result == "success" or
-            (.value.result == "skipped" and $code == "false" and (.key | IN("changes", "verify") | not)))' <<<"$NEEDS"
+            (.value.result == "skipped" and $code == "false" and (.key | IN("changes", "verify", "vuln") | not)))' <<<"$NEEDS"
