@@ -1,7 +1,6 @@
 # Phase 1: detailed plan and low-level design
 
-- **Status:** Proposed, waiting for the owner (2026-12-24)
-- **Approved so far:** decisions [1, 2, 3, and 5 to 9](#decisions-needed), for the design only. Do not implement them until the owner says so
+- **Status:** All [nine decisions](#decisions) approved on 2026-12-24, for the design only. Do not implement them until the owner says so
 - **Covers:** steps 4 to 8 of the [next-step plan](next-steps-plan.md), the rest of phase 1, and five decisions from the architecture review of `a9be88a`
 - **Contract:** [`design.md`](design.md) v1.1 stays authoritative until PR 3 below is approved
 - **Baseline:** `main` at `a9be88a`. Line numbers refer to that commit
@@ -21,7 +20,7 @@ also no longer delete data.
 |---|---|---|---|---|
 | [1](#pr-1-stop-the-retry-loop) | New | **Bug fix:** stop a retry loop that exists on `main` | – | 30 lines |
 | [2](#pr-2-data-loss-warnings) | 4 | Data-loss warnings | Your review of the wording | Docs only |
-| [3](#pr-3-design-v12) | 5 | Design v1.2 and ADR 0002 | **Your approval** of the [decisions](#decisions-needed) | Docs only |
+| [3](#pr-3-design-v12) | 5 | Design v1.2 and ADR 0002 | Your review of the design text. The [decisions](#decisions) are approved | Docs only |
 | [4](#pr-4-report-refused-creation) | 6 | Report refused PVC creation | PRs 1 and 3 | 55 lines |
 | [5](#pr-5-report-deletion-progress) | 7 | Report deletion progress | PR 4 | 75 lines |
 | [6](#pr-6-json-logs) | 8 | JSON logs | – | 15 lines |
@@ -53,19 +52,19 @@ permissions.
    driver gives a clear answer. The operator cannot change that. See
    [PR 8](#which-errors-count).
 
-## Decisions needed
+## Decisions
 
 All nine belong to PR 3. PRs 1, 2, and 6 can start without them.
 
-| # | Decision | Recommendation | If you say no |
+| # | Decision | Result | Without it |
 |---|---|---|---|
 | 1 | Add the reasons `PVCCreateRejected` and `Deleting`, and document `InvalidSpec` and `ResizeRejected` (design item D-4) | **Approved 2026-12-24** | PRs 4 and 5 stop |
 | 2 | Also add `PVCDeleteRejected` for refused deletions | **Approved 2026-12-24.** It is one `case` in PR 5 | Leave out that `case`, its constant, and its spec |
 | 3 | Protect the identity markers with an admission policy (design item D-1) | **Approved 2026-12-24.** It adds one cluster-wide policy to every install | A user who may only patch a PVC can still have it deleted |
-| 4 | Reattach retained claims by setting `request-uid`, never automatically | Yes, and require it for `v0.1.0` | Restored and retained claims stay unmanaged |
-| 5 | Fix the deletion policy at the moment of deletion, with a check in the operator and an admission policy ([PR 7](#pr-7-freeze-the-deletion-policy)) | **Approved 2026-12-24, with one point to confirm:** the approval covered an unseen switch to `Delete`, but any unseen spec change [keeps the claim](#watch-out-for-3). The Event name `DeletePolicyNotApplied` is still a proposal | A claim that was `Retain` when its request was deleted can still be deleted |
+| 4 | Reattach retained claims by setting `request-uid`, never automatically | **Approved 2026-12-24,** and required for `v0.1.0` | Restored and retained claims stay unmanaged |
+| 5 | Fix the deletion policy at the moment of deletion, with a check in the operator and an admission policy ([PR 7](#pr-7-freeze-the-deletion-policy)) | **Approved 2026-12-24,** including its cost: any spec change the operator had not seen [keeps the claim](#watch-out-for-3), even under `Delete`. The Event is named `DeletePolicyNotApplied` | A claim that was `Retain` when its request was deleted can still be deleted |
 | 6 | Publish the CRD and the operator as [two files](#text-for-section-11) (design item D-3) | **Approved 2026-12-24.** Installing takes two steps | Deleting the install file deletes every request, and the PVCs of those set to `Delete` |
-| 7 | Allow a lower size after any expansion error that Kubernetes reports on the claim, never at or below the actual capacity, and show a lasting error as `Degraded` ([PR 8](#pr-8-recover-from-failed-expansions)) | **Approved 2026-12-24, with one value to confirm:** an error counts as lasting after [10 minutes](#why-10-minutes) | A user whose expansion keeps failing sees only `Resizing` and cannot go back |
+| 7 | Allow a lower size after any expansion error that Kubernetes reports on the claim, never at or below the actual capacity, and show a lasting error as `Degraded` ([PR 8](#pr-8-recover-from-failed-expansions)) | **Approved 2026-12-24.** An error counts as lasting after [10 minutes](#why-10-minutes) | A user whose expansion keeps failing sees only `Resizing` and cannot go back |
 | 8 | Refuse malformed class names, and `ReadWriteOncePod` together with another mode, in the CRD ([PR 9](#pr-9-refuse-impossible-specs)) | **Approved 2026-12-24** | Such a request is accepted, and its claim is refused forever |
 | 9 | Finish a `Delete` once the recorded claim is provably gone, and leave a new claim with that name alone ([PR 10](#pr-10-finish-a-blocked-deletion)) | **Approved 2026-12-24.** A request that never recorded a claim [stays blocked](#watch-out-for-6) | Such a request stays until someone removes its finalizer by hand |
 
@@ -331,7 +330,7 @@ New file `docs/adr/0002-reattach-retained-claims.md`:
 ```markdown
 # ADR 0002: Reattach a retained claim by setting its request UID
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-24
 
 ## Context
